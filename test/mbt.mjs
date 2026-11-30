@@ -54,9 +54,13 @@ function sortKeys(obj) {
   return out
 }
 
+function getVar(s, name) {
+  return s[name] ?? s[`quintet::quintet_protocol::${name}`]
+}
+
 function extractSpecState(s) {
   const holds = {}
-  for (const [k, h] of Object.entries(s.holds)) {
+  for (const [k, h] of Object.entries(getVar(s, "holds"))) {
     holds[k] = {
       id: h.id,
       user: h.user,
@@ -68,11 +72,11 @@ function extractSpecState(s) {
     }
   }
   return {
-    now: s.now,
-    nextHoldId: s.nextHoldId,
-    seats: s.seats.map(normSpecSeat),
+    now: getVar(s, "now"),
+    nextHoldId: getVar(s, "nextHoldId"),
+    seats: getVar(s, "seats").map(normSpecSeat),
     holds: sortKeys(holds),
-    waitlist: s.waitlist.map((w) => ({ user: w.user, partySize: w.partySize })),
+    waitlist: getVar(s, "waitlist").map((w) => ({ user: w.user, partySize: w.partySize })),
   }
 }
 

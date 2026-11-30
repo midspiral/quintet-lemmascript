@@ -1,24 +1,26 @@
-// Quintet — Unified Protocol Specification (Quint + Auto-Generated LemmaScript Contracts)
+// Quintet — Two-Level Parameterized Protocol Specification
 //
 // `src/allocator.contracts.qnt` is auto-generated from `src/allocator.ts` via
 // `lsc check --backend=quint src/allocator.ts` (LemmaScript-quint).
 //
-// Zero duplicated allocator types, counters, search loops, or list transforms:
-//   - Types (`Seat`, `WaitEntry`), counters (`countFree`/`countHeld`/`countConfirmed`),
-//     predicates (`isFreeBlock`), list transforms (`makeFreeSeats`, `holdBlock`,
-//     `confirmSeats`, `releaseSeats`), and contract oracles (`findContiguous_valid`,
-//     `pickNextWaitlisted_valid`, `holdBlock_requires`, `*_ensures`) all come
-//     directly from `allocator_contracts`.
-//
-// Because `findContiguous_valid` executes `findContiguous_ensures` directly:
-//   - With `leftmost` in `src/allocator.ts`, it is deterministic (size 1) and
-//     feeds strict-equality `quint-connect` MBT (`test/mbt.mjs`).
-//   - Without `leftmost`, it automatically becomes nondeterministic over all
-//     valid free blocks.
-//   - Without `completeness`, `quint run` immediately catches `NoWastedCapacityInv`
-//     (proving the LemmaScript contract is too weak for the protocol!).
-module quintet {
+// Three modules, ZERO duplication:
+//   1. `quintet_protocol` — the protocol written ONCE, parameterized by
+//      `const chooseStart: (List[Seat], int) => Set[int]` and importing all
+//      types, helpers, and contracts directly from `allocator_contracts`.
+//   2. `quintet_abstract` (Level 0, ~10 lines) — instantiates `chooseStart`
+//      with ANY valid free block (sound + complete, NO tie-breaker), proving
+//      the protocol works for every sound-and-complete allocator.
+//   3. `quintet` (Level 1, ~10 lines) — instantiates `chooseStart` directly
+//      with LemmaScript's auto-generated `findContiguous_valid` oracle
+//      (sound + leftmost + complete), enabling strict-equality `quint-connect`
+//      MBT (`test/mbt.mjs`) AND catching weakened LemmaScript contracts live!
+
+module quintet_protocol {
   import allocator_contracts.* from "../src/allocator.contracts"
+
+  // Parameterized placement oracle: returns the Set[int] of permitted `start`
+  // indices for a party of size `k` (or Set(-1) when no block fits).
+  const chooseStart: (List[Seat], int) => Set[int]
 
   pure val NUM_SEATS = 5
   pure val HOLD_TTL = 2
@@ -125,9 +127,9 @@ module quintet {
     }
   }
 
-  // Shopper requests k contiguous seats via the generated contract oracle `findContiguous_valid`.
+  // Shopper requests k contiguous seats via the parameterized `chooseStart` oracle.
   action requestHold(u: str, k: int): bool = {
-    val valid = findContiguous_valid(seats, k)
+    val valid = chooseStart(seats, k)
     all {
       not(userInWaitlist(waitlist, u)),
       valid.size() > 0,
@@ -407,9 +409,31 @@ module quintet {
   val fullHouseWitness = countConfirmed(seats) == NUM_SEATS
   val cascadedPromotionWitness = maxCascadedPromotions >= 2
   val expiredConfirmRaceWitness = expiredConfirmRaces >= 1 and idempotentRetries >= 1
+  val nonLeftmostPlacementWitness =
+    holds.keys().exists(hid => {
+      val h = holds.get(hid)
+      h.status == Active and h.start > 0 and isFreeBlock(seats, 0, 1)
+    })
+}
 
-  // ── Executable Protocol Scenarios (quint test) ──────────────
+// ── Level 0: Abstract Protocol (ANY sound & complete allocator, no tie-breaker) ──
+module quintet_abstract {
+  import allocator_contracts.* from "../src/allocator.contracts"
 
+  pure def anyValidStart(seats: List[Seat], k: int): Set[int] = {
+    val starts = seats.indices().filter(i => isFreeBlock(seats, i, k))
+    if (starts.size() > 0) starts else Set(-1)
+  }
+
+  import quintet_protocol(chooseStart = anyValidStart).*
+}
+
+// ── Level 1: Deterministic Refinement (LemmaScript's `findContiguous_valid`) ──
+module quintet {
+  import allocator_contracts.* from "../src/allocator.contracts"
+  import quintet_protocol(chooseStart = findContiguous_valid).*
+
+  // Executable Protocol Scenarios (quint test --main=quintet)
   run checkoutVsExpiryPromotesWaitlistTest = {
     init
       .then(requestHold("alice", 3))
