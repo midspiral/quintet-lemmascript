@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lemmascript:
     uses: midspiral/LemmaScript/.github/workflows/verify.yml@main
@@ -15,22 +18,45 @@ jobs:
   quint-and-mbt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - uses: actions/checkout@v6
+        with:
+          repository: midspiral/LemmaScript
+          ref: quint
+          path: .tooling/LemmaScript
+      - run: npm ci && npm run build
+        working-directory: .tooling/LemmaScript
+      - uses: actions/checkout@v6
+        with:
+          repository: midspiral/lemmascript-quint
+          ref: main
+          token: ${{ secrets.LEMMASCRIPT_QUINT_TOKEN }}
+          path: .tooling/lemmascript-quint
+      - run: npm ci && npm run build
+        working-directory: .tooling/lemmascript-quint
       - name: Install Quint CLI
-        run: npm install -g @informalsystems/quint
+        run: npm install -g @informalsystems/quint@0.32.0
       - name: Verify Quint specs (Level 0 + Level 1)
-        run: npm run quint:ci
-      - name: Run smoke tests & quint-connect MBT
-        run: npm test && npm run test:mbt
+        env:
+          LEMMASCRIPT_ROOT: ${{ github.workspace }}/.tooling/LemmaScript
+          LEMMASCRIPT_QUINT_ROOT: ${{ github.workspace }}/.tooling/lemmascript-quint
+        run: npm run quint:abstract && npm run quint:check
+      - name: Check generated contracts are current
+        run: git diff --exit-code -- src/allocator.contracts.qnt
+      - name: Run smoke tests, quint-connect MBT, and contract mutation check
+        env:
+          LEMMASCRIPT_ROOT: ${{ github.workspace }}/.tooling/LemmaScript
+          LEMMASCRIPT_QUINT_ROOT: ${{ github.workspace }}/.tooling/lemmascript-quint
+        run: npm test && npm run test:mbt && npm run test:mutate
 
   ui-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - run: npm install
