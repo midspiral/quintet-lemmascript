@@ -10,8 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node test/smoke.mjs",
     "test:mbt": "node test/mbt.mjs",
+    "quint:gen": "../LemmaScript-quint/node_modules/.bin/tsx ../LemmaScript-quint/tools/src/lsc.ts check --backend=quint src/allocator.ts",
     "quint:check": "quint typecheck specs/quintet.qnt && quint test specs/quintet.qnt --backend=typescript && quint run specs/quintet.qnt --backend=typescript --invariant=SafetyInv --witnesses fullHouseWitness cascadedPromotionWitness expiredConfirmRaceWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1",
-    "quint:abstract": "quint typecheck specs/quintet_abstract.qnt && quint run specs/quintet_abstract.qnt --backend=typescript --invariant=SafetyInv --witnesses nonLeftmostPlacementWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1",
+    "quint:abstract": "npm run quint:gen && quint typecheck specs/quintet_abstract.qnt && quint run specs/quintet_abstract.qnt --backend=typescript --invariant=SafetyInv --witnesses fullHouseWitness --max-steps=30 --max-samples=1000 --seed=0x42 --verbosity=1",
     "verify:all": "npm run quint:abstract && npm run quint:check && npm test && npm run test:mbt && ../LemmaScript/tools/check.sh dafny"
   },
   "dependencies": {

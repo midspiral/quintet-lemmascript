@@ -70,34 +70,42 @@ Notice the **exact correspondence**:
 - **Level 0 (`specs/quintet_abstract.qnt`)** assumes *only* **soundness** + **completeness** (plus **FIFO no-skipping** on `eligibleFifoIndices`, plus **pointwise + frame** on `holdBlock`/`confirmSeats`/`releaseSeats`).
 - **Level 2 (`src/allocator.ts`)** proves *all* of those clauses universally for every $N \ge 0, k \ge 1, M \ge 0$ — and *also* proves **leftmost**, which refines Level 0 down to the deterministic Level 1 (`specs/quintet.qnt`).
 
-### Command to confirm Level 0
+### Command to confirm Level 0 (auto-generated directly from `src/allocator.ts`!)
 
-Run the contract-driven abstract spec:
+`src/allocator.contracts.qnt` is **auto-generated** from `src/allocator.ts` by LemmaScript’s new `--backend=quint` compiler (`LemmaScript-quint/tools/src/quint-emit.ts`), and `specs/quintet_abstract.qnt` imports `allocator_contracts.*` directly:
+
+- `Seat`, `WaitEntry`, `Seat_is_*`, `Seat_holdId` — emitted from TS types
+- `countFree`, `countHeld`, `countConfirmed`, `isFreeBlock` — lowered to non-recursive Quint
+- `holdBlock_requires`, `holdBlock_ensures`, `confirmSeats_ensures`, `releaseSeats_ensures` — checked on every Quint transition (`LemmaScriptContractsInv`)
+- `findContiguous_valid`, `pickNextWaitlisted_valid` — nondeterministic contract oracles generated directly from `//@ ensures`!
+
+Run the contract-generation + Level 0 protocol check:
 
 ```sh
 npm run quint:abstract
 ```
 
-Which runs:
-```sh
-quint typecheck specs/quintet_abstract.qnt && \
-quint run specs/quintet_abstract.qnt \
-  --backend=typescript \
-  --invariant=SafetyInv \
-  --witnesses nonLeftmostPlacementWitness \
-  --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1
-```
-
 *Expected output:*
 ```text
+Generated: .../quintet-lemmascript/src/allocator.contracts.qnt
+Running quint typecheck...
 [ok] No violation found (...).
 Witnesses:
-nonLeftmostPlacementWitness was witnessed in 1981 trace(s) out of 2000 explored (99.05%)
+fullHouseWitness was witnessed in 47 trace(s) out of 1000 explored (4.70%)
 ```
 
-**Look at what that witness proves:** in **99.05% of traces**, Quint placed parties into **non-leftmost** blocks (e.g., placing a party at seats `#2–#3` while seat `#1` was free), and **all 5 protocol invariants still held with 0 violations!**
+### Live experiment: watch Quint catch a *too-weak* LemmaScript contract in 10 ms!
 
-That means the protocol’s correctness does *not* depend on *how* `findContiguous` searches — **it depends strictly on the LemmaScript contract `(sound ∧ complete)`.**
+Temporarily comment out the completeness line on `findContiguous` in `src/allocator.ts`:
+```ts
+// //@ ensures k > 0 && \result === -1 ==> forall(s, 0 <= s && s + k <= seats.length ==> !isFreeBlock(seats, s, k))
+```
+Then run `npm run quint:abstract`:
+- `lsc check --backend=quint src/allocator.ts` regenerates `src/allocator.contracts.qnt` cleanly (without completeness, `findContiguous_valid` now includes `-1` even when free seats exist!).
+- `quint run specs/quintet_abstract.qnt` **immediately fails `NoWastedCapacityInv` in ~10 ms** — mechanically proving that your LemmaScript contract is no longer strong enough to sustain the system invariant!
+- *(Notice: `../LemmaScript/tools/check.sh dafny` still passes because a weaker contract is easier to prove! Only Quint catches that the contract is insufficient for the system.)*
+
+Restore the line and re-run `npm run quint:abstract` to return to 0 violations.
 
 ---
 

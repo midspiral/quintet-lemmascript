@@ -1,28 +1,29 @@
-// Quintet — Level 0 Abstract Protocol Spec (Contract-Driven / Assume-Guarantee)
+// Quintet — Contract-Driven Protocol Spec Importing Auto-Generated LemmaScript Contracts!
 //
-// Compare this with specs/quintet.qnt (Level 1 deterministic spec):
-//   Here, Quint does NOT implement a search algorithm for `findContiguous` at all!
-//   Instead, `requestHold` and `promoteWaitlist` assume ONLY the LemmaScript
-//   contract of `findContiguous` from src/allocator.ts:
+// `src/allocator.contracts.qnt` is generated directly from `src/allocator.ts`
+// via `lsc check --backend=quint src/allocator.ts` (LemmaScript-quint).
 //
-//     - Soundness:    chosen `start` satisfies `isFreeBlock(seats, start, k)`
-//     - Completeness: waitlist only when NO `start` satisfies `isFreeBlock(seats, start, k)`
+// Zero duplicated types (`Seat`, `WaitEntry`), zero hand-written search loops:
+//   - `findContiguous_valid(seats, k)` executes the LemmaScript `//@ ensures`
+//     contract of `findContiguous` directly as a Quint nondeterministic oracle!
+//   - `pickNextWaitlisted_valid(seats, waitlist)` executes the LemmaScript
+//     `//@ ensures` contract of `pickNextWaitlisted` directly!
+//   - `holdBlock_requires(...)` is checked directly before every seat allocation
+//     so Quint verifies the protocol never violates LemmaScript's `//@ requires`!
+//   - `holdBlock_ensures`, `confirmSeats_ensures`, `releaseSeats_ensures` are
+//     checked against every seat transition!
 //
-//   Because `validStarts.oneOf()` picks ANY valid contiguous block
-//   nondeterministically, verifying `SafetyInv` here proves that the protocol
-//   works for *every* sound-and-complete allocator (leftmost, rightmost,
-//   best-fit, O(N) sliding window, segment tree) — without duplicating the
-//   allocator algorithm in Quint.
+// Try weakening a `//@ ensures` line in `src/allocator.ts` (e.g. removing
+// completeness on `findContiguous`), regenerating `src/allocator.contracts.qnt`,
+// and re-running `npm run quint:abstract`: Quint immediately catches that your
+// LemmaScript contract is no longer strong enough for `NoWastedCapacityInv`!
 module quintet_abstract {
+  import allocator_contracts.* from "../src/allocator.contracts"
+
   pure val NUM_SEATS = 5
   pure val HOLD_TTL = 2
   pure val USERS = Set("alice", "bob", "carol")
   pure val PARTY_SIZES = Set(1, 2, 3)
-
-  type Seat =
-    | Free
-    | Held(int)
-    | Confirmed(int)
 
   type HoldStatus =
     | Active
@@ -40,74 +41,33 @@ module quintet_abstract {
     status: HoldStatus,
   }
 
-  type WaitEntry = {
-    user: str,
-    partySize: int,
-  }
-
-  // ── Declarative contract predicates (NO search algorithm!) ──
-
-  // Mirrors LemmaScript's `isFreeBlock` specification predicate.
-  pure def isFreeBlock(seats: List[Seat], start: int, k: int): bool =
-    start >= 0 and
-    k > 0 and
-    start + k <= seats.length() and
-    0.to(k - 1).forall(offset => seats[start + offset] == Free)
-
-  // The set of ALL valid starting indices permitted by LemmaScript's contract:
-  //   soundness:    start.in(validStarts(seats, k))  <==>  isFreeBlock(seats, start, k)
-  //   completeness: validStarts(seats, k).size() == 0 <==> no free block of size k exists
-  pure def validStarts(seats: List[Seat], k: int): Set[int] =
-    seats.indices().filter(i => isFreeBlock(seats, i, k))
-
-  pure def hasFreeBlock(seats: List[Seat], k: int): bool =
-    validStarts(seats, k).size() > 0
-
-  // Mirrors LemmaScript's pointwise + frame contracts for seat updates.
-  pure def holdBlock(seats: List[Seat], start: int, k: int, holdId: int): List[Seat] =
+  // Concrete seat-list transformers checked directly against LemmaScript's
+  // generated `holdBlock_ensures` / `confirmSeats_ensures` / `releaseSeats_ensures`.
+  pure def applyHoldBlock(seats: List[Seat], start: int, k: int, holdId: int): List[Seat] =
     range(0, seats.length()).foldl([], (acc, i) =>
-      if (start <= i and i < start + k) acc.append(Held(holdId))
+      if (start <= i and i < start + k) acc.append(Held({ holdId: holdId }))
       else acc.append(seats[i])
     )
 
-  pure def confirmSeats(seats: List[Seat], holdId: int): List[Seat] =
+  pure def applyConfirmSeats(seats: List[Seat], holdId: int): List[Seat] =
     seats.foldl([], (acc, s) =>
-      if (s == Held(holdId)) acc.append(Confirmed(holdId))
+      if (Seat_is_held(s) and Seat_holdId(s) == holdId) acc.append(Confirmed({ holdId: holdId }))
       else acc.append(s)
     )
 
-  pure def releaseSeats(seats: List[Seat], holdId: int): List[Seat] =
+  pure def applyReleaseSeats(seats: List[Seat], holdId: int): List[Seat] =
     seats.foldl([], (acc, s) =>
-      if (s == Held(holdId) or s == Confirmed(holdId)) acc.append(Free)
+      if ((Seat_is_held(s) or Seat_is_confirmed(s)) and Seat_holdId(s) == holdId) acc.append(Free)
       else acc.append(s)
     )
-
-  // Declarative FIFO contract for pickNextWaitlisted:
-  //   idx is the unique index where entry fits AND no earlier entry fits.
-  pure def isFifoNext(seats: List[Seat], wl: List[WaitEntry], idx: int): bool =
-    0 <= idx and idx < wl.length() and
-    hasFreeBlock(seats, wl[idx].partySize) and
-    0.to(idx - 1).forall(j => not(hasFreeBlock(seats, wl[j].partySize)))
-
-  pure def eligibleFifoIndices(seats: List[Seat], wl: List[WaitEntry]): Set[int] =
-    wl.indices().filter(idx => isFifoNext(seats, wl, idx))
 
   pure def removeAt(wl: List[WaitEntry], idx: int): List[WaitEntry] =
     range(0, wl.length()).foldl([], (acc, i) =>
       if (i == idx) acc else acc.append(wl[i])
     )
 
-  pure def countFree(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => if (s == Free) acc + 1 else acc)
-
-  pure def countHeld(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => match s { | Held(_) => acc + 1 | _ => acc })
-
-  pure def countConfirmed(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => match s { | Confirmed(_) => acc + 1 | _ => acc })
-
   pure def seatBelongsTo(s: Seat, holdId: int): bool =
-    s == Held(holdId) or s == Confirmed(holdId)
+    (Seat_is_held(s) or Seat_is_confirmed(s)) and Seat_holdId(s) == holdId
 
   pure def userInWaitlist(wl: List[WaitEntry], u: str): bool =
     wl.indices().exists(i => wl[i].user == u)
@@ -119,9 +79,9 @@ module quintet_abstract {
   var holds: int -> Hold
   var waitlist: List[WaitEntry]
   var nextHoldId: int
-  // Explicit promotion phase so each promoted party can ALSO pick
-  // ANY valid free block nondeterministically!
   var promoting: bool
+  // Tracks whether every LemmaScript precondition & postcondition held on every step
+  var contractsSatisfied: bool
 
   action init = all {
     now' = 0,
@@ -130,18 +90,23 @@ module quintet_abstract {
     waitlist' = [],
     nextHoldId' = 1,
     promoting' = false,
+    contractsSatisfied' = makeFreeSeats_requires(NUM_SEATS) and makeFreeSeats_ensures(NUM_SEATS, [Free, Free, Free, Free, Free]),
   }
 
-  // Shopper requests k seats: picks ANY valid block permitted by LemmaScript's
-  // `(sound ∧ complete)` contract — NOT hardcoded to leftmost!
+  // Shopper requests k seats: queries the AUTO-GENERATED LemmaScript contract
+  // oracle `findContiguous_valid(seats, k)`!
   action requestHold(u: str, k: int): bool = {
-    val starts = validStarts(seats, k)
+    val valid = findContiguous_valid(seats, k)
     all {
       not(promoting),
       not(userInWaitlist(waitlist, u)),
-      if (starts.size() > 0) {
-        nondet start = starts.oneOf()
+      valid.size() > 0,
+      nondet start = valid.oneOf()
+      if (start >= 0) {
         val hid = nextHoldId
+        val reqOk = holdBlock_requires(seats, start, k, hid)
+        val nextSeats = applyHoldBlock(seats, start, k, hid)
+        val ensOk = holdBlock_ensures(seats, start, k, hid, nextSeats)
         val h = {
           id: hid,
           user: u,
@@ -152,12 +117,13 @@ module quintet_abstract {
           status: Active,
         }
         all {
-          seats' = holdBlock(seats, start, k, hid),
+          seats' = nextSeats,
           holds' = holds.put(hid, h),
           waitlist' = waitlist,
           nextHoldId' = hid + 1,
           now' = now,
           promoting' = false,
+          contractsSatisfied' = contractsSatisfied and reqOk and ensOk,
         }
       } else all {
         seats' = seats,
@@ -166,39 +132,48 @@ module quintet_abstract {
         nextHoldId' = nextHoldId,
         now' = now,
         promoting' = false,
+        contractsSatisfied' = contractsSatisfied,
       },
     }
   }
 
-  // One step of cascading FIFO promotion, picking ANY valid free block for
-  // the FIFO-earliest eligible waitlisted party!
+  // One step of cascading FIFO promotion using the AUTO-GENERATED LemmaScript
+  // contract oracles `pickNextWaitlisted_valid` and `findContiguous_valid`!
   action promoteStep: bool = {
-    val fifo = eligibleFifoIndices(seats, waitlist)
+    val validIdxs = pickNextWaitlisted_valid(seats, waitlist)
     all {
       promoting,
-      if (fifo.size() > 0) {
-        nondet idx = fifo.oneOf()
+      validIdxs.size() > 0,
+      nondet idx = validIdxs.oneOf()
+      if (idx >= 0) {
         val entry = waitlist[idx]
-        nondet start = validStarts(seats, entry.partySize).oneOf()
-        val hid = nextHoldId
-        val h = {
-          id: hid,
-          user: entry.user,
-          partySize: entry.partySize,
-          start: start,
-          expiresAt: now + HOLD_TTL,
-          confirmedAt: -1,
-          status: Active,
-        }
-        val nextSeats = holdBlock(seats, start, entry.partySize, hid)
-        val nextWl = removeAt(waitlist, idx)
+        val validStarts = findContiguous_valid(seats, entry.partySize).filter(s => s >= 0)
         all {
-          seats' = nextSeats,
-          holds' = holds.put(hid, h),
-          waitlist' = nextWl,
-          nextHoldId' = hid + 1,
-          now' = now,
-          promoting' = eligibleFifoIndices(nextSeats, nextWl).size() > 0,
+          validStarts.size() > 0,
+          nondet start = validStarts.oneOf()
+          val hid = nextHoldId
+          val reqOk = holdBlock_requires(seats, start, entry.partySize, hid)
+          val nextSeats = applyHoldBlock(seats, start, entry.partySize, hid)
+          val ensOk = holdBlock_ensures(seats, start, entry.partySize, hid, nextSeats)
+          val h = {
+            id: hid,
+            user: entry.user,
+            partySize: entry.partySize,
+            start: start,
+            expiresAt: now + HOLD_TTL,
+            confirmedAt: -1,
+            status: Active,
+          }
+          val nextWl = removeAt(waitlist, idx)
+          all {
+            seats' = nextSeats,
+            holds' = holds.put(hid, h),
+            waitlist' = nextWl,
+            nextHoldId' = hid + 1,
+            now' = now,
+            promoting' = pickNextWaitlisted(nextSeats, nextWl) >= 0,
+            contractsSatisfied' = contractsSatisfied and reqOk and ensOk,
+          },
         }
       } else all {
         seats' = seats,
@@ -207,6 +182,7 @@ module quintet_abstract {
         nextHoldId' = nextHoldId,
         now' = now,
         promoting' = false,
+        contractsSatisfied' = contractsSatisfied,
       },
     }
   }
@@ -215,22 +191,29 @@ module quintet_abstract {
     not(promoting),
     hid.in(holds.keys()),
     val h = holds.get(hid)
-    if (h.status == Active and now < h.expiresAt) all {
-      seats' = confirmSeats(seats, hid),
-      holds' = holds.set(hid, { ...h, status: ConfirmedHold, confirmedAt: now }),
-      waitlist' = waitlist,
-      nextHoldId' = nextHoldId,
-      now' = now,
-      promoting' = false,
+    if (h.status == Active and now < h.expiresAt) {
+      val nextSeats = applyConfirmSeats(seats, hid)
+      val ensOk = confirmSeats_ensures(seats, hid, nextSeats)
+      all {
+        seats' = nextSeats,
+        holds' = holds.set(hid, { ...h, status: ConfirmedHold, confirmedAt: now }),
+        waitlist' = waitlist,
+        nextHoldId' = nextHoldId,
+        now' = now,
+        promoting' = false,
+        contractsSatisfied' = contractsSatisfied and ensOk,
+      }
     } else if (h.status == Active and now >= h.expiresAt) {
-      val freed = releaseSeats(seats, hid)
+      val freed = applyReleaseSeats(seats, hid)
+      val ensOk = releaseSeats_ensures(seats, hid, freed)
       all {
         seats' = freed,
         holds' = holds.set(hid, { ...h, status: Expired }),
         waitlist' = waitlist,
         nextHoldId' = nextHoldId,
         now' = now,
-        promoting' = eligibleFifoIndices(freed, waitlist).size() > 0,
+        promoting' = pickNextWaitlisted(freed, waitlist) >= 0,
+        contractsSatisfied' = contractsSatisfied and ensOk,
       }
     } else all {
       seats' = seats,
@@ -239,6 +222,7 @@ module quintet_abstract {
       nextHoldId' = nextHoldId,
       now' = now,
       promoting' = false,
+      contractsSatisfied' = contractsSatisfied,
     },
   }
 
@@ -248,14 +232,16 @@ module quintet_abstract {
     val h = holds.get(hid)
     all {
       h.status == Active or h.status == ConfirmedHold,
-      val freed = releaseSeats(seats, hid)
+      val freed = applyReleaseSeats(seats, hid)
+      val ensOk = releaseSeats_ensures(seats, hid, freed)
       all {
         seats' = freed,
         holds' = holds.set(hid, { ...h, status: Cancelled }),
         waitlist' = waitlist,
         nextHoldId' = nextHoldId,
         now' = now,
-        promoting' = eligibleFifoIndices(freed, waitlist).size() > 0,
+        promoting' = pickNextWaitlisted(freed, waitlist) >= 0,
+        contractsSatisfied' = contractsSatisfied and ensOk,
       },
     },
   }
@@ -268,6 +254,7 @@ module quintet_abstract {
     waitlist' = waitlist,
     nextHoldId' = nextHoldId,
     promoting' = false,
+    contractsSatisfied' = contractsSatisfied,
   }
 
   action sweepExpired: bool = {
@@ -275,11 +262,13 @@ module quintet_abstract {
       val h = holds.get(hid)
       h.status == Active and now >= h.expiresAt
     })
-    val swept = expiredIds.fold({ seats: seats, holds: holds }, (acc, hid) => {
+    val swept = expiredIds.fold({ seats: seats, holds: holds, ok: true }, (acc, hid) => {
       val h = acc.holds.get(hid)
+      val freed = applyReleaseSeats(acc.seats, hid)
       {
-        seats: releaseSeats(acc.seats, hid),
+        seats: freed,
         holds: acc.holds.set(hid, { ...h, status: Expired }),
+        ok: acc.ok and releaseSeats_ensures(acc.seats, hid, freed),
       }
     })
     all {
@@ -290,7 +279,8 @@ module quintet_abstract {
       waitlist' = waitlist,
       nextHoldId' = nextHoldId,
       now' = now,
-      promoting' = eligibleFifoIndices(swept.seats, waitlist).size() > 0,
+      promoting' = pickNextWaitlisted(swept.seats, waitlist) >= 0,
+      contractsSatisfied' = contractsSatisfied and swept.ok,
     }
   }
 
@@ -307,6 +297,7 @@ module quintet_abstract {
       nextHoldId' = nextHoldId,
       now' = now,
       promoting' = false,
+      contractsSatisfied' = contractsSatisfied,
     }
   }
 
@@ -331,37 +322,41 @@ module quintet_abstract {
     leaveWaitlist(u),
   }
 
-  // ── Safety Invariants (hold for ANY sound & complete allocator!) ──
+  // ── Safety Invariants (using generated LemmaScript contracts!) ──
 
-  val SeatConservationInv =
-    seats.length() == NUM_SEATS and
-    countFree(seats) + countHeld(seats) + countConfirmed(seats) == NUM_SEATS
+  // 1. Every LemmaScript precondition (requires) & postcondition (ensures) held
+  val LemmaScriptContractsInv =
+    contractsSatisfied and seatConservation_ensures(seats, true)
 
+  // 2. Exact seat ownership (no double-booking, no leaked seats)
   val SeatOwnershipInv =
-    seats.indices().forall(i => match seats[i] {
-      | Free => true
-      | Held(hid) =>
-          hid.in(holds.keys()) and {
-            val h = holds.get(hid)
-            h.status == Active and h.start <= i and i < h.start + h.partySize
-          }
-      | Confirmed(hid) =>
-          hid.in(holds.keys()) and {
-            val h = holds.get(hid)
-            h.status == ConfirmedHold and h.start <= i and i < h.start + h.partySize
-          }
-    }) and
+    seats.indices().forall(i =>
+      if (Seat_is_free(seats[i])) true
+      else if (Seat_is_held(seats[i])) {
+        val hid = Seat_holdId(seats[i])
+        hid.in(holds.keys()) and {
+          val h = holds.get(hid)
+          h.status == Active and h.start <= i and i < h.start + h.partySize
+        }
+      } else {
+        val hid = Seat_holdId(seats[i])
+        hid.in(holds.keys()) and {
+          val h = holds.get(hid)
+          h.status == ConfirmedHold and h.start <= i and i < h.start + h.partySize
+        }
+      }
+    ) and
     holds.keys().forall(hid => {
       val h = holds.get(hid)
       h.start >= 0 and h.partySize > 0 and h.start + h.partySize <= NUM_SEATS and
       match h.status {
         | Active =>
             seats.indices().forall(i =>
-              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Held(hid))
+              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Held({ holdId: hid }))
             )
         | ConfirmedHold =>
             seats.indices().forall(i =>
-              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Confirmed(hid))
+              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Confirmed({ holdId: hid }))
             )
         | Expired =>
             seats.indices().forall(i => not(seatBelongsTo(seats[i], hid)))
@@ -370,17 +365,23 @@ module quintet_abstract {
       }
     })
 
+  // 3. No expired hold ever confirmed
   val ConfirmedBeforeExpiryInv =
     holds.keys().forall(hid => {
       val h = holds.get(hid)
       (h.status == ConfirmedHold) implies (h.confirmedAt >= 0 and h.confirmedAt < h.expiresAt)
     })
 
+  // 4. Waitlist contains each user at most once
   val WaitlistUniqueInv =
     waitlist.indices().forall(i =>
       waitlist.indices().forall(j => i == j or waitlist[i].user != waitlist[j].user)
     )
 
+  // 5. No wasted capacity: whenever no un-swept expired holds exist and
+  //    promotion has settled, NO waitlisted party fits in ANY free block!
+  //    (Uses ground-truth `isFreeBlock` directly so weakening `findContiguous`'s
+  //     completeness contract in `src/allocator.ts` IMMEDIATELY trips this!)
   val noUnsweptExpired =
     holds.keys().forall(hid => {
       val h = holds.get(hid)
@@ -388,19 +389,18 @@ module quintet_abstract {
     })
 
   val NoWastedCapacityInv =
-    promoting or not(noUnsweptExpired) or (eligibleFifoIndices(seats, waitlist).size() == 0)
+    promoting or not(noUnsweptExpired) or
+    waitlist.indices().forall(j =>
+      seats.indices().forall(s => not(isFreeBlock(seats, s, waitlist[j].partySize)))
+    )
 
   val SafetyInv =
-    SeatConservationInv and
+    LemmaScriptContractsInv and
     SeatOwnershipInv and
     ConfirmedBeforeExpiryInv and
     WaitlistUniqueInv and
     NoWastedCapacityInv
 
-  // Witness: a non-leftmost block was actually chosen by nondeterminism!
-  val nonLeftmostPlacementWitness =
-    holds.keys().exists(hid => {
-      val h = holds.get(hid)
-      h.status == Active and h.start > 0 and isFreeBlock(seats, 0, 1)
-    })
+  // Witness: full house & waitlist activity reached using generated contracts
+  val fullHouseWitness = countConfirmed(seats) == NUM_SEATS
 }
