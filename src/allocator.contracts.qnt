@@ -125,6 +125,9 @@ module allocator_contracts {
   pure def makeFreeSeats_requires(n: int): bool =
     ((n >= 0))
 
+  pure def makeFreeSeats(n: int): List[Seat] =
+    range(0, n).foldl([], (_acc, _i) => _acc.append(Free))
+
   pure def makeFreeSeats_ensures(n: int, res: List[Seat]): bool =
     ((res.length() == n)) and
     (0.to((n - 1)).forall(i => Seat_is_free(res[i]))) and
@@ -135,6 +138,9 @@ module allocator_contracts {
   pure def holdBlock_requires(seats: List[Seat], start: int, k: int, holdId: int): bool =
     ((0 <= start)) and ((0 <= k)) and (((start + k) <= seats.length())) and (start.to(((start + k) - 1)).forall(j => Seat_is_free(seats[j])))
 
+  pure def holdBlock(seats: List[Seat], start: int, k: int, holdId: int): List[Seat] =
+    range(0, seats.length()).foldl([], (_acc, _i) => if (start <= _i and _i < start + k) _acc.append(Held({ holdId: holdId })) else _acc.append(seats[_i]))
+
   pure def holdBlock_ensures(seats: List[Seat], start: int, k: int, holdId: int, res: List[Seat]): bool =
     ((res.length() == seats.length())) and
     (start.to(((start + k) - 1)).forall(i => (Seat_is_held(res[i]) and (Seat_holdId(res[i]) == holdId)))) and
@@ -143,12 +149,18 @@ module allocator_contracts {
     ((countHeld(res) == (countHeld(seats) + k))) and
     ((countConfirmed(res) == countConfirmed(seats)))
 
+  pure def confirmSeats(seats: List[Seat], holdId: int): List[Seat] =
+    seats.foldl([], (_acc, s) => _acc.append((if ((Seat_is_held(s) and (Seat_holdId(s) == holdId))) Confirmed({ holdId: holdId }) else s)))
+
   pure def confirmSeats_ensures(seats: List[Seat], holdId: int, res: List[Seat]): bool =
     ((res.length() == seats.length())) and
     (0.to((seats.length() - 1)).forall(i => (if ((Seat_is_held(seats[i]) and (Seat_holdId(seats[i]) == holdId))) (Seat_is_confirmed(res[i]) and (Seat_holdId(res[i]) == holdId)) else (res[i] == seats[i])))) and
     ((countFree(res) == countFree(seats))) and
     ((countHeld(res) == (countHeld(seats) - countHeldBy(seats, holdId)))) and
     ((countConfirmed(res) == (countConfirmed(seats) + countHeldBy(seats, holdId))))
+
+  pure def releaseSeats(seats: List[Seat], holdId: int): List[Seat] =
+    seats.foldl([], (_acc, s) => _acc.append((if (((Seat_is_held(s) or Seat_is_confirmed(s)) and (Seat_holdId(s) == holdId))) Free else s)))
 
   pure def releaseSeats_ensures(seats: List[Seat], holdId: int, res: List[Seat]): bool =
     ((res.length() == seats.length())) and

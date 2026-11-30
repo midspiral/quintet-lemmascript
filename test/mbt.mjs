@@ -41,8 +41,8 @@ const STATUS_FROM_QUINT = {
 
 function normSpecSeat(s) {
   if (s.tag === "Free") return { tag: "free" }
-  if (s.tag === "Held") return { tag: "held", holdId: s.value }
-  if (s.tag === "Confirmed") return { tag: "confirmed", holdId: s.value }
+  if (s.tag === "Held") return { tag: "held", holdId: s.value.holdId }
+  if (s.tag === "Confirmed") return { tag: "confirmed", holdId: s.value.holdId }
   throw new Error(`Unknown Quint seat: ${JSON.stringify(s)}`)
 }
 

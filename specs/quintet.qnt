@@ -1,31 +1,29 @@
-// Quintet — Protocol Blueprint (Quint)
+// Quintet — Unified Protocol Specification (Quint + Auto-Generated LemmaScript Contracts)
 //
-// Phase 1 of the Quint + LemmaScript methodology:
-//   Design and verify the multi-actor, time-dependent reservation protocol
-//   BEFORE writing the TypeScript runtime shell.
+// `src/allocator.contracts.qnt` is auto-generated from `src/allocator.ts` via
+// `lsc check --backend=quint src/allocator.ts` (LemmaScript-quint).
 //
-// Domain split:
-//   - Quint (this file) models a 5-seat ("quintet") chamber row with multiple
-//     contending shoppers, timed checkout holds, clock ticks, checkout-vs-expiry
-//     races, idempotent confirmation retries, cancellations, and cascading FIFO
-//     waitlist promotion.
-//   - LemmaScript (src/allocator.ts) proves the unbounded spatial/combinatorial
-//     kernel for ALL venue sizes N, party sizes k, and waitlist lengths M:
-//     findContiguous (sound + complete + leftmost), holdBlock / confirmHold /
-//     releaseHold (frame + exact seat conservation), and pickNextWaitlisted
-//     (FIFO no-skipping fairness + completeness).
-//   - quint-connect (test/mbt.mjs) replays `--mbt` ITF traces from this spec
-//     directly against the real TypeScript BoxOffice + verified allocator.
+// Zero duplicated allocator types, counters, search loops, or list transforms:
+//   - Types (`Seat`, `WaitEntry`), counters (`countFree`/`countHeld`/`countConfirmed`),
+//     predicates (`isFreeBlock`), list transforms (`makeFreeSeats`, `holdBlock`,
+//     `confirmSeats`, `releaseSeats`), and contract oracles (`findContiguous_valid`,
+//     `pickNextWaitlisted_valid`, `holdBlock_requires`, `*_ensures`) all come
+//     directly from `allocator_contracts`.
+//
+// Because `findContiguous_valid` executes `findContiguous_ensures` directly:
+//   - With `leftmost` in `src/allocator.ts`, it is deterministic (size 1) and
+//     feeds strict-equality `quint-connect` MBT (`test/mbt.mjs`).
+//   - Without `leftmost`, it automatically becomes nondeterministic over all
+//     valid free blocks.
+//   - Without `completeness`, `quint run` immediately catches `NoWastedCapacityInv`
+//     (proving the LemmaScript contract is too weak for the protocol!).
 module quintet {
+  import allocator_contracts.* from "../src/allocator.contracts"
+
   pure val NUM_SEATS = 5
   pure val HOLD_TTL = 2
   pure val USERS = Set("alice", "bob", "carol")
   pure val PARTY_SIZES = Set(1, 2, 3)
-
-  type Seat =
-    | Free
-    | Held(int)
-    | Confirmed(int)
 
   type HoldStatus =
     | Active
@@ -39,89 +37,34 @@ module quintet {
     partySize: int,
     start: int,
     expiresAt: int,
-    confirmedAt: int, // -1 until confirmed
+    confirmedAt: int,
     status: HoldStatus,
   }
 
-  type WaitEntry = {
-    user: str,
-    partySize: int,
-  }
-
-  // ── Mirror of the unbounded kernel proved in src/allocator.ts ──
-
-  pure def isFreeBlock(seats: List[Seat], start: int, k: int): bool =
-    start >= 0 and
-    start + k <= seats.length() and
-    0.to(k - 1).forall(offset => seats[start + offset] == Free)
-
-  // Leftmost contiguous run of k Free seats, or -1 if none exists.
-  pure def findContiguous(seats: List[Seat], k: int): int =
-    if (k <= 0 or k > seats.length()) -1
-    else range(0, seats.length() - k + 1).foldl(-1, (acc, i) =>
-      if (acc != -1) acc
-      else if (isFreeBlock(seats, i, k)) i
-      else -1
-    )
-
-  pure def holdBlock(seats: List[Seat], start: int, k: int, holdId: int): List[Seat] =
-    range(0, seats.length()).foldl([], (acc, i) =>
-      if (start <= i and i < start + k) acc.append(Held(holdId))
-      else acc.append(seats[i])
-    )
-
-  pure def confirmSeats(seats: List[Seat], holdId: int): List[Seat] =
-    seats.foldl([], (acc, s) =>
-      if (s == Held(holdId)) acc.append(Confirmed(holdId))
-      else acc.append(s)
-    )
-
-  pure def releaseSeats(seats: List[Seat], holdId: int): List[Seat] =
-    seats.foldl([], (acc, s) =>
-      if (s == Held(holdId) or s == Confirmed(holdId)) acc.append(Free)
-      else acc.append(s)
-    )
-
-  // FIFO-earliest waitlisted entry whose partySize fits in seats, or -1.
-  pure def pickNextWaitlisted(seats: List[Seat], wl: List[WaitEntry]): int =
-    range(0, wl.length()).foldl(-1, (acc, i) =>
-      if (acc != -1) acc
-      else if (findContiguous(seats, wl[i].partySize) >= 0) i
-      else -1
-    )
+  // ── Tiny protocol-only helpers (not in allocator.ts) ────────
 
   pure def removeAt(wl: List[WaitEntry], idx: int): List[WaitEntry] =
     range(0, wl.length()).foldl([], (acc, i) =>
       if (i == idx) acc else acc.append(wl[i])
     )
 
-  pure def countFree(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => if (s == Free) acc + 1 else acc)
-
-  pure def countHeld(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => match s { | Held(_) => acc + 1 | _ => acc })
-
-  pure def countConfirmed(seats: List[Seat]): int =
-    seats.foldl(0, (acc, s) => match s { | Confirmed(_) => acc + 1 | _ => acc })
-
   pure def seatBelongsTo(s: Seat, holdId: int): bool =
-    s == Held(holdId) or s == Confirmed(holdId)
+    (Seat_is_held(s) or Seat_is_confirmed(s)) and Seat_holdId(s) == holdId
 
   pure def userInWaitlist(wl: List[WaitEntry], u: str): bool =
     wl.indices().exists(i => wl[i].user == u)
 
-  // Cascading FIFO waitlist promotion: repeatedly promote the earliest eligible
-  // waitlisted party until no one left in the queue fits.
-  // Bounded by NUM_SEATS iterations (each promotion consumes >= 1 seat).
+  // Cascading FIFO waitlist promotion using generated `pickNextWaitlisted`,
+  // `findContiguous`, `holdBlock`, and checking `holdBlock_requires`/`_ensures`.
   pure def promoteWaitlist(
     initSeats: List[Seat],
     initHolds: int -> Hold,
     initWl: List[WaitEntry],
     initNextId: int,
     t: int
-  ): { seats: List[Seat], holds: int -> Hold, waitlist: List[WaitEntry], nextHoldId: int, promoted: int } = {
+  ): { seats: List[Seat], holds: int -> Hold, waitlist: List[WaitEntry], nextHoldId: int, promoted: int, ok: bool } = {
     range(0, NUM_SEATS).foldl(
-      { seats: initSeats, holds: initHolds, waitlist: initWl, nextHoldId: initNextId, promoted: 0 },
+      { seats: initSeats, holds: initHolds, waitlist: initWl, nextHoldId: initNextId, promoted: 0, ok: true },
       (acc, _iter) => {
         val idx = pickNextWaitlisted(acc.seats, acc.waitlist)
         if (idx == -1) acc
@@ -129,6 +72,9 @@ module quintet {
           val entry = acc.waitlist[idx]
           val start = findContiguous(acc.seats, entry.partySize)
           val hid = acc.nextHoldId
+          val reqOk = holdBlock_requires(acc.seats, start, entry.partySize, hid)
+          val nextSeats = holdBlock(acc.seats, start, entry.partySize, hid)
+          val ensOk = holdBlock_ensures(acc.seats, start, entry.partySize, hid, nextSeats)
           val newHold = {
             id: hid,
             user: entry.user,
@@ -139,11 +85,12 @@ module quintet {
             status: Active,
           }
           {
-            seats: holdBlock(acc.seats, start, entry.partySize, hid),
+            seats: nextSeats,
             holds: acc.holds.put(hid, newHold),
             waitlist: removeAt(acc.waitlist, idx),
             nextHoldId: hid + 1,
             promoted: acc.promoted + 1,
+            ok: acc.ok and reqOk and ensOk,
           }
         }
       }
@@ -157,78 +104,90 @@ module quintet {
   var holds: int -> Hold
   var waitlist: List[WaitEntry]
   var nextHoldId: int
+  var contractsOk: bool
   // Ghost telemetry for non-vacuity witnesses
   var maxCascadedPromotions: int
   var expiredConfirmRaces: int
   var idempotentRetries: int
 
-  action init = all {
-    now' = 0,
-    seats' = [Free, Free, Free, Free, Free],
-    holds' = Map(),
-    waitlist' = [],
-    nextHoldId' = 1,
-    maxCascadedPromotions' = 0,
-    expiredConfirmRaces' = 0,
-    idempotentRetries' = 0,
+  action init = {
+    val s0 = makeFreeSeats(NUM_SEATS)
+    all {
+      now' = 0,
+      seats' = s0,
+      holds' = Map(),
+      waitlist' = [],
+      nextHoldId' = 1,
+      contractsOk' = makeFreeSeats_requires(NUM_SEATS) and makeFreeSeats_ensures(NUM_SEATS, s0),
+      maxCascadedPromotions' = 0,
+      expiredConfirmRaces' = 0,
+      idempotentRetries' = 0,
+    }
   }
 
-  // Shopper requests `k` contiguous seats.
-  // If available, receives an Active hold; otherwise joins the FIFO waitlist.
+  // Shopper requests k contiguous seats via the generated contract oracle `findContiguous_valid`.
   action requestHold(u: str, k: int): bool = {
-    val start = findContiguous(seats, k)
-    if (start >= 0) {
-      val hid = nextHoldId
-      val h = {
-        id: hid,
-        user: u,
-        partySize: k,
-        start: start,
-        expiresAt: now + HOLD_TTL,
-        confirmedAt: -1,
-        status: Active,
-      }
-      all {
-        not(userInWaitlist(waitlist, u)),
-        seats' = holdBlock(seats, start, k, hid),
-        holds' = holds.put(hid, h),
-        waitlist' = waitlist,
-        nextHoldId' = hid + 1,
+    val valid = findContiguous_valid(seats, k)
+    all {
+      not(userInWaitlist(waitlist, u)),
+      valid.size() > 0,
+      nondet start = valid.oneOf()
+      if (start >= 0) {
+        val hid = nextHoldId
+        val reqOk = holdBlock_requires(seats, start, k, hid)
+        val nextSeats = holdBlock(seats, start, k, hid)
+        val ensOk = holdBlock_ensures(seats, start, k, hid, nextSeats)
+        val h = {
+          id: hid,
+          user: u,
+          partySize: k,
+          start: start,
+          expiresAt: now + HOLD_TTL,
+          confirmedAt: -1,
+          status: Active,
+        }
+        all {
+          seats' = nextSeats,
+          holds' = holds.put(hid, h),
+          waitlist' = waitlist,
+          nextHoldId' = hid + 1,
+          now' = now,
+          contractsOk' = contractsOk and reqOk and ensOk,
+          maxCascadedPromotions' = maxCascadedPromotions,
+          expiredConfirmRaces' = expiredConfirmRaces,
+          idempotentRetries' = idempotentRetries,
+        }
+      } else all {
+        seats' = seats,
+        holds' = holds,
+        waitlist' = waitlist.append({ user: u, partySize: k }),
+        nextHoldId' = nextHoldId,
         now' = now,
+        contractsOk' = contractsOk,
+        maxCascadedPromotions' = maxCascadedPromotions,
+        expiredConfirmRaces' = expiredConfirmRaces,
+        idempotentRetries' = idempotentRetries,
+      },
+    }
+  }
+
+  action confirmHold(hid: int): bool = all {
+    hid.in(holds.keys()),
+    val h = holds.get(hid)
+    if (h.status == Active and now < h.expiresAt) {
+      val nextSeats = confirmSeats(seats, hid)
+      all {
+        seats' = nextSeats,
+        holds' = holds.set(hid, { ...h, status: ConfirmedHold, confirmedAt: now }),
+        waitlist' = waitlist,
+        nextHoldId' = nextHoldId,
+        now' = now,
+        contractsOk' = contractsOk and confirmSeats_ensures(seats, hid, nextSeats),
         maxCascadedPromotions' = maxCascadedPromotions,
         expiredConfirmRaces' = expiredConfirmRaces,
         idempotentRetries' = idempotentRetries,
       }
-    } else all {
-      not(userInWaitlist(waitlist, u)),
-      seats' = seats,
-      holds' = holds,
-      waitlist' = waitlist.append({ user: u, partySize: k }),
-      nextHoldId' = nextHoldId,
-      now' = now,
-      maxCascadedPromotions' = maxCascadedPromotions,
-      expiredConfirmRaces' = expiredConfirmRaces,
-      idempotentRetries' = idempotentRetries,
-    }
-  }
-
-  // Shopper completes checkout for `hid` (also models duplicate network retries
-  // and checkout racing against hold expiration before sweepExpired runs!).
-  action confirmHold(hid: int): bool = all {
-    hid.in(holds.keys()),
-    val h = holds.get(hid)
-    if (h.status == Active and now < h.expiresAt) all {
-      // Normal confirmation before deadline
-      seats' = confirmSeats(seats, hid),
-      holds' = holds.set(hid, { ...h, status: ConfirmedHold, confirmedAt: now }),
-      waitlist' = waitlist,
-      nextHoldId' = nextHoldId,
-      now' = now,
-      maxCascadedPromotions' = maxCascadedPromotions,
-      expiredConfirmRaces' = expiredConfirmRaces,
-      idempotentRetries' = idempotentRetries,
     } else if (h.status == Active and now >= h.expiresAt) {
-      // Checkout lost the race to hold expiry: reject, release seats, promote waitlist!
       val freed = releaseSeats(seats, hid)
       val holdsExp = holds.set(hid, { ...h, status: Expired })
       val res = promoteWaitlist(freed, holdsExp, waitlist, nextHoldId, now)
@@ -238,35 +197,34 @@ module quintet {
         waitlist' = res.waitlist,
         nextHoldId' = res.nextHoldId,
         now' = now,
+        contractsOk' = contractsOk and releaseSeats_ensures(seats, hid, freed) and res.ok,
         maxCascadedPromotions' = if (res.promoted > maxCascadedPromotions) res.promoted else maxCascadedPromotions,
         expiredConfirmRaces' = expiredConfirmRaces + 1,
         idempotentRetries' = idempotentRetries,
       }
     } else if (h.status == ConfirmedHold) all {
-      // Idempotent retry on an already-confirmed booking: clean no-op success
       seats' = seats,
       holds' = holds,
       waitlist' = waitlist,
       nextHoldId' = nextHoldId,
       now' = now,
+      contractsOk' = contractsOk,
       maxCascadedPromotions' = maxCascadedPromotions,
       expiredConfirmRaces' = expiredConfirmRaces,
       idempotentRetries' = idempotentRetries + 1,
     } else all {
-      // Confirm on an already Expired or Cancelled hold: cleanly rejected (no-op)
       seats' = seats,
       holds' = holds,
       waitlist' = waitlist,
       nextHoldId' = nextHoldId,
       now' = now,
+      contractsOk' = contractsOk,
       maxCascadedPromotions' = maxCascadedPromotions,
       expiredConfirmRaces' = expiredConfirmRaces,
       idempotentRetries' = idempotentRetries,
     },
   }
 
-  // Shopper releases an Active hold or cancels a Confirmed booking ->
-  // immediately frees seats and cascades FIFO waitlist promotions.
   action cancelHold(hid: int): bool = all {
     hid.in(holds.keys()),
     val h = holds.get(hid)
@@ -281,6 +239,7 @@ module quintet {
         waitlist' = res.waitlist,
         nextHoldId' = res.nextHoldId,
         now' = now,
+        contractsOk' = contractsOk and releaseSeats_ensures(seats, hid, freed) and res.ok,
         maxCascadedPromotions' = if (res.promoted > maxCascadedPromotions) res.promoted else maxCascadedPromotions,
         expiredConfirmRaces' = expiredConfirmRaces,
         idempotentRetries' = idempotentRetries,
@@ -288,31 +247,30 @@ module quintet {
     },
   }
 
-  // Wall clock advances by 1 tick (does NOT auto-sweep; models real latency
-  // between deadline passing and the background sweeper running).
   action tick: bool = all {
     now' = now + 1,
     seats' = seats,
     holds' = holds,
     waitlist' = waitlist,
     nextHoldId' = nextHoldId,
+    contractsOk' = contractsOk,
     maxCascadedPromotions' = maxCascadedPromotions,
     expiredConfirmRaces' = expiredConfirmRaces,
     idempotentRetries' = idempotentRetries,
   }
 
-  // Background sweeper expires all Active holds with now >= expiresAt
-  // and cascades FIFO waitlist promotions.
   action sweepExpired: bool = {
     val expiredIds = holds.keys().filter(hid => {
       val h = holds.get(hid)
       h.status == Active and now >= h.expiresAt
     })
-    val swept = expiredIds.fold({ seats: seats, holds: holds }, (acc, hid) => {
+    val swept = expiredIds.fold({ seats: seats, holds: holds, ok: true }, (acc, hid) => {
       val h = acc.holds.get(hid)
+      val freed = releaseSeats(acc.seats, hid)
       {
-        seats: releaseSeats(acc.seats, hid),
+        seats: freed,
         holds: acc.holds.set(hid, { ...h, status: Expired }),
+        ok: acc.ok and releaseSeats_ensures(acc.seats, hid, freed),
       }
     })
     val res = promoteWaitlist(swept.seats, swept.holds, waitlist, nextHoldId, now)
@@ -323,13 +281,13 @@ module quintet {
       waitlist' = res.waitlist,
       nextHoldId' = res.nextHoldId,
       now' = now,
+      contractsOk' = contractsOk and swept.ok and res.ok,
       maxCascadedPromotions' = if (res.promoted > maxCascadedPromotions) res.promoted else maxCascadedPromotions,
       expiredConfirmRaces' = expiredConfirmRaces,
       idempotentRetries' = idempotentRetries,
     }
   }
 
-  // Waitlisted shopper leaves the queue.
   action leaveWaitlist(u: str): bool = {
     val idx = waitlist.indices().fold(-1, (acc, i) =>
       if (acc == -1 and waitlist[i].user == u) i else acc
@@ -341,6 +299,7 @@ module quintet {
       holds' = holds,
       nextHoldId' = nextHoldId,
       now' = now,
+      contractsOk' = contractsOk,
       maxCascadedPromotions' = maxCascadedPromotions,
       expiredConfirmRaces' = expiredConfirmRaces,
       idempotentRetries' = idempotentRetries,
@@ -369,39 +328,39 @@ module quintet {
 
   // ── Safety Invariants ───────────────────────────────────────
 
-  // 1. Exact seat conservation at every state
-  val SeatConservationInv =
-    seats.length() == NUM_SEATS and
-    countFree(seats) + countHeld(seats) + countConfirmed(seats) == NUM_SEATS
+  // 1. Every LemmaScript requires/ensures contract + seat conservation held
+  val LemmaScriptContractsInv =
+    contractsOk and seats.length() == NUM_SEATS and seatConservation_ensures(seats, true)
 
-  // 2. Exact bidirectional ownership (no double-booking, no ghost/leaked seats!)
+  // 2. Exact bidirectional seat ownership (no double-booking, no leaked seats)
   val SeatOwnershipInv =
-    // Forward: every non-Free seat points to a valid hold covering that exact index
-    seats.indices().forall(i => match seats[i] {
-      | Free => true
-      | Held(hid) =>
-          hid.in(holds.keys()) and {
-            val h = holds.get(hid)
-            h.status == Active and h.start <= i and i < h.start + h.partySize
-          }
-      | Confirmed(hid) =>
-          hid.in(holds.keys()) and {
-            val h = holds.get(hid)
-            h.status == ConfirmedHold and h.start <= i and i < h.start + h.partySize
-          }
-    }) and
-    // Backward: every hold's status matches the exact seats it owns
+    seats.indices().forall(i =>
+      if (Seat_is_free(seats[i])) true
+      else if (Seat_is_held(seats[i])) {
+        val hid = Seat_holdId(seats[i])
+        hid.in(holds.keys()) and {
+          val h = holds.get(hid)
+          h.status == Active and h.start <= i and i < h.start + h.partySize
+        }
+      } else {
+        val hid = Seat_holdId(seats[i])
+        hid.in(holds.keys()) and {
+          val h = holds.get(hid)
+          h.status == ConfirmedHold and h.start <= i and i < h.start + h.partySize
+        }
+      }
+    ) and
     holds.keys().forall(hid => {
       val h = holds.get(hid)
       h.start >= 0 and h.partySize > 0 and h.start + h.partySize <= NUM_SEATS and
       match h.status {
         | Active =>
             seats.indices().forall(i =>
-              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Held(hid))
+              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Held({ holdId: hid }))
             )
         | ConfirmedHold =>
             seats.indices().forall(i =>
-              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Confirmed(hid))
+              (h.start <= i and i < h.start + h.partySize) implies (seats[i] == Confirmed({ holdId: hid }))
             )
         | Expired =>
             seats.indices().forall(i => not(seatBelongsTo(seats[i], hid)))
@@ -410,7 +369,7 @@ module quintet {
       }
     })
 
-  // 3. No expired hold ever confirmed!
+  // 3. No expired hold ever confirmed
   val ConfirmedBeforeExpiryInv =
     holds.keys().forall(hid => {
       val h = holds.get(hid)
@@ -423,8 +382,8 @@ module quintet {
       waitlist.indices().forall(j => i == j or waitlist[i].user != waitlist[j].user)
     )
 
-  // 5. No wasted capacity: whenever no un-swept expired holds exist,
-  //    no waitlisted party can currently fit in seats!
+  // 5. No wasted capacity (uses ground-truth `isFreeBlock` so weakening
+  //    `findContiguous`'s completeness contract in `src/allocator.ts` trips this!)
   val noUnsweptExpired =
     holds.keys().forall(hid => {
       val h = holds.get(hid)
@@ -432,10 +391,13 @@ module quintet {
     })
 
   val NoWastedCapacityInv =
-    not(noUnsweptExpired) or (pickNextWaitlisted(seats, waitlist) == -1)
+    not(noUnsweptExpired) or
+    waitlist.indices().forall(j =>
+      seats.indices().forall(s => not(isFreeBlock(seats, s, waitlist[j].partySize)))
+    )
 
   val SafetyInv =
-    SeatConservationInv and
+    LemmaScriptContractsInv and
     SeatOwnershipInv and
     ConfirmedBeforeExpiryInv and
     WaitlistUniqueInv and
@@ -448,48 +410,44 @@ module quintet {
 
   // ── Executable Protocol Scenarios (quint test) ──────────────
 
-  // Scenario 1: Checkout loses race to expiry -> seats freed & waitlisted user promoted!
   run checkoutVsExpiryPromotesWaitlistTest = {
     init
-      .then(requestHold("alice", 3)) // hid 1: seats [0,1,2], expiresAt=2
-      .then(requestHold("bob", 2))   // hid 2: seats [3,4], expiresAt=2
-      .then(requestHold("carol", 3)) // full -> carol joins waitlist
-      .then(confirmHold(2))          // bob confirms [3,4] at now=0
-      .then(tick)                    // now=1
-      .then(tick)                    // now=2: alice's hold is now expired, sweeper hasn't run!
-      .then(confirmHold(1))          // alice tries to confirm late -> REJECTED, seats freed, carol promoted to hid 3!
+      .then(requestHold("alice", 3))
+      .then(requestHold("bob", 2))
+      .then(requestHold("carol", 3))
+      .then(confirmHold(2))
+      .then(tick)
+      .then(tick)
+      .then(confirmHold(1))
       .expect(SafetyInv)
       .expect(holds.get(1).status == Expired)
       .expect(holds.get(3).user == "carol" and holds.get(3).status == Active)
       .expect(waitlist.length() == 0)
   }
 
-  // Scenario 2: Cancelling a 3-seat confirmed booking cascades into TWO waitlist promotions!
   run cascadingWaitlistPromotionTest = {
     init
-      .then(requestHold("alice", 3)) // hid 1: [0,1,2]
+      .then(requestHold("alice", 3))
       .then(confirmHold(1))
-      .then(requestHold("bob", 2))   // hid 2: [3,4]
+      .then(requestHold("bob", 2))
       .then(confirmHold(2))
-      // Row is full (5/5 confirmed). Carol wants 2, alice wants 1 (different users -> use bob/carol)
-      .then(requestHold("carol", 2)) // waitlisted (needs 2)
-      .then(requestHold("alice", 1)) // waitlisted (needs 1)
-      .then(cancelHold(1))           // frees [0,1,2] -> promotes carol [0,1] AND alice [2]!
+      .then(requestHold("carol", 2))
+      .then(requestHold("alice", 1))
+      .then(cancelHold(1))
       .expect(SafetyInv)
       .expect(maxCascadedPromotions == 2)
       .expect(waitlist.length() == 0)
       .expect(countFree(seats) == 0)
   }
 
-  // Scenario 3: Idempotent confirm retry after confirmation succeeds without double-booking
   run idempotentConfirmRetryTest = {
     init
-      .then(requestHold("alice", 2)) // hid 1: [0,1]
-      .then(confirmHold(1))          // confirms [0,1]
-      .then(confirmHold(1))          // duplicate retry -> clean no-op
+      .then(requestHold("alice", 2))
+      .then(confirmHold(1))
+      .then(confirmHold(1))
       .then(tick)
       .then(tick)
-      .then(confirmHold(1))          // late duplicate retry after original expiresAt -> STILL Confirmed!
+      .then(confirmHold(1))
       .expect(SafetyInv)
       .expect(holds.get(1).status == ConfirmedHold)
       .expect(idempotentRetries == 2)

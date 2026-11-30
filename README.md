@@ -10,20 +10,21 @@ A concert-hall **timed seat-hold & FIFO waitlist** reservation app built as a gr
 | **2. Unbounded pure core** | **LemmaScript → Dafny** | `src/allocator.ts` | **41 Dafny VCs, 0 errors** directly on the production TypeScript for **all** venue sizes `N ≥ 0`, **all** party sizes `k ≥ 1`, and **all** waitlists: `findContiguous` (sound, complete, leftmost), `holdBlock`/`confirmSeats`/`releaseSeats` (frame/disjointness, zero leaked seats, exact conservation & deltas), and `pickNextWaitlisted` (sound, FIFO no-skipping fairness, complete). |
 | **3. Implementation refinement** | **`quint-connect` MBT** | `test/quint-connect.mjs`, `test/mbt.mjs` | Replays Quint `--mbt` ITF traces step-by-step against the **real** `src/boxOffice.ts` + `src/allocator.ts` (**60 traces / 1,860 verified steps**, 0 mismatches), keeping the TypeScript runtime locked to the Quint blueprint. |
 
-See [TUTORIAL.md](TUTORIAL.md) for the hands-on 6-step walkthrough, [TUTORIAL_ASSUME_GUARANTEE.md](TUTORIAL_ASSUME_GUARANTEE.md) for the deeper three-level assume–guarantee refinement tutorial (with `specs/quintet_abstract.qnt`), [METHODOLOGY.md](METHODOLOGY.md) for the workflow overview, and [BLOG.md](BLOG.md) for the full write-up.
+See [TUTORIAL.md](TUTORIAL.md) for the hands-on 6-step walkthrough, [TUTORIAL_ASSUME_GUARANTEE.md](TUTORIAL_ASSUME_GUARANTEE.md) for the deeper assume–guarantee refinement tutorial (how `--backend=quint` auto-generates `src/allocator.contracts.qnt`), [METHODOLOGY.md](METHODOLOGY.md) for the workflow overview, and [BLOG.md](BLOG.md) for the full write-up.
 
 ## Layout
 
 ```
-specs/quintet.qnt       Phase 1: Quint protocol blueprint (5 seats, TTL 2, 3 shoppers)
-src/allocator.ts        Phase 2: LemmaScript-verified unbounded seat allocator & waitlist matcher
-src/allocator.dfy       Generated Dafny + 6 short inductive lemma bodies (41 VCs, 0 errors)
-src/boxOffice.ts        Phase 3: Stateful TypeScript BoxOffice runtime calling src/allocator.ts
-test/quint-connect.mjs  Minimal zero-dependency TypeScript quint-connect ITF runner
-test/mbt.mjs            Replays Quint --mbt traces against real BoxOffice + allocator.ts
-test/smoke.mjs          Runtime smoke tests (5-seat & 50-seat venues)
-src/App.tsx             Phase 4: Interactive React/Vite concert-hall playground
-METHODOLOGY.md          The Quint + LemmaScript + quint-connect workflow
+specs/quintet.qnt            Unified Quint protocol spec (imports allocator_contracts directly!)
+src/allocator.ts             LemmaScript-verified unbounded seat allocator & waitlist matcher
+src/allocator.dfy            Generated Dafny + 6 short inductive lemma bodies (41 VCs, 0 errors)
+src/allocator.contracts.qnt  Auto-generated Quint contracts & helpers (`lsc --backend=quint`)
+src/boxOffice.ts             Stateful TypeScript BoxOffice runtime calling src/allocator.ts
+test/quint-connect.mjs       Minimal zero-dependency TypeScript quint-connect ITF runner
+test/mbt.mjs                 Replays Quint --mbt traces against real BoxOffice + allocator.ts
+test/smoke.mjs               Runtime smoke tests (5-seat & 50-seat venues)
+src/App.tsx                  Interactive React/Vite concert-hall playground
+TUTORIAL.md, TUTORIAL_ASSUME_GUARANTEE.md, METHODOLOGY.md, BLOG.md
 ```
 
 ## Verify everything

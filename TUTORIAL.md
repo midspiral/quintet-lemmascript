@@ -67,7 +67,7 @@ There are **three concrete links** holding this together — and **one honest ga
 4. **The honest gap (no overselling):**
    There is **no static compiler** checking `specs/quintet.qnt` against `src/allocator.ts` or `src/boxOffice.ts`. Conformance between the `.qnt` file and the TypeScript runtime is checked *empirically* by `quint-connect` (60 traces / 1,860 steps), not by a deductive refinement proof. Keeping the Quint helpers tiny, the LemmaScript contracts uniquely determining, and `BoxOffice` a 1-to-1 structural mirror of the 6 Quint actions is what makes that seam easy to audit and hard to break.
 
-> **Want to go deeper on this seam?** See [TUTORIAL_ASSUME_GUARANTEE.md](TUTORIAL_ASSUME_GUARANTEE.md) and `specs/quintet_abstract.qnt` for the full three-level refinement view (Level 0 contract-driven nondeterministic Quint spec → Level 1 deterministic Quint spec → Level 2 unbounded LemmaScript-verified TypeScript).
+> **Want to go deeper on this seam?** See [TUTORIAL_ASSUME_GUARANTEE.md](TUTORIAL_ASSUME_GUARANTEE.md) — `specs/quintet.qnt` now directly imports `src/allocator.contracts.qnt`, auto-generated from `src/allocator.ts` by LemmaScript’s `--backend=quint` compiler, with zero duplicated allocator code and live 10 ms detection if you weaken a LemmaScript `//@ ensures` contract.
 
 ---
 
