@@ -1,6 +1,6 @@
 # Code Against Contracts, Contracts Against the System: Combining LemmaScript, Quint, and `quint-connect`
 
-*A methodology — and a new `--backend=quint` contract emitter for LemmaScript — built around **Quintet**, a verified concert-hall seat-hold and FIFO waitlist app.*
+*A methodology — and a new `--backend=quint` contract emitter for LemmaScript — illustrated through **Quintet**, a verified concert-hall seat-hold and FIFO waitlist case study.*
 
 ---
 
