@@ -24,6 +24,10 @@ module allocator_contracts {
     ((0 <= res)) and
     ((res <= seats.length()))
 
+  // Nondeterministic oracle: ALL return values permitted by countFree's LemmaScript contract
+  pure def countFree_valid(seats: List[Seat]): Set[int] =
+    0.to(seats.length()).filter(_r => countFree_ensures(seats, _r))
+
   pure def countHeld(seats: List[Seat]): int =
     seats.foldl(0, (_acc, _el) => _acc + ((if (Seat_is_held(_el)) 1 else 0)))
 
@@ -31,12 +35,20 @@ module allocator_contracts {
     ((0 <= res)) and
     ((res <= seats.length()))
 
+  // Nondeterministic oracle: ALL return values permitted by countHeld's LemmaScript contract
+  pure def countHeld_valid(seats: List[Seat]): Set[int] =
+    0.to(seats.length()).filter(_r => countHeld_ensures(seats, _r))
+
   pure def countConfirmed(seats: List[Seat]): int =
     seats.foldl(0, (_acc, _el) => _acc + ((if (Seat_is_confirmed(_el)) 1 else 0)))
 
   pure def countConfirmed_ensures(seats: List[Seat], res: int): bool =
     ((0 <= res)) and
     ((res <= seats.length()))
+
+  // Nondeterministic oracle: ALL return values permitted by countConfirmed's LemmaScript contract
+  pure def countConfirmed_valid(seats: List[Seat]): Set[int] =
+    0.to(seats.length()).filter(_r => countConfirmed_ensures(seats, _r))
 
   pure def countHeldBy(seats: List[Seat], holdId: int): int =
     seats.foldl(0, (_acc, _el) => {
@@ -49,6 +61,10 @@ module allocator_contracts {
     ((0 <= res)) and
     ((res <= countHeld(seats)))
 
+  // Nondeterministic oracle: ALL return values permitted by countHeldBy's LemmaScript contract
+  pure def countHeldBy_valid(seats: List[Seat], holdId: int): Set[int] =
+    0.to(countHeld(seats)).filter(_r => countHeldBy_ensures(seats, holdId, _r))
+
   pure def countOwnedBy(seats: List[Seat], holdId: int): int =
     seats.foldl(0, (_acc, _el) => {
       val s = _el
@@ -59,6 +75,10 @@ module allocator_contracts {
   pure def countOwnedBy_ensures(seats: List[Seat], holdId: int, res: int): bool =
     ((0 <= res)) and
     ((res <= seats.length()))
+
+  // Nondeterministic oracle: ALL return values permitted by countOwnedBy's LemmaScript contract
+  pure def countOwnedBy_valid(seats: List[Seat], holdId: int): Set[int] =
+    0.to(seats.length()).filter(_r => countOwnedBy_ensures(seats, holdId, _r))
 
   pure def seatConservation_ensures(seats: List[Seat], res: bool): bool =
     ((((countFree(seats) + countHeld(seats)) + countConfirmed(seats)) == seats.length()))
