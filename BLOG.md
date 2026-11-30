@@ -16,7 +16,7 @@ Community projects have already started putting both in the same repository ([Co
 > **Quint** — importing those contracts directly via a new **`--backend=quint`** emitter — checks whether your `//@` contracts are strong enough for the whole evolving system.  
 > **`quint-connect`** locks the stateful TypeScript runtime to the Quint protocol step-by-step.
 
-The case study is [**Quintet**](README.md) (`quintet-lemmascript`): a concert-hall reservation app with contiguous party seating, timed checkout holds, idempotent confirmation retries, and cascading FIFO waitlist promotion.
+The case study is [**Quintet**](https://github.com/midspiral/quintet-lemmascript) (`quintet-lemmascript` — [live interactive demo](https://midspiral.github.io/quintet-lemmascript/)): a concert-hall reservation app with contiguous party seating, timed checkout holds, idempotent confirmation retries, and cascading FIFO waitlist promotion.
 
 ---
 
@@ -58,7 +58,7 @@ If you come from LemmaScript, your first instinct when looking at Quint is healt
 
 > *"In LemmaScript, `lsc` compiles my actual TypeScript directly into Dafny — the code **is** the model. With Quint, I write a separate `.qnt` file by hand. Do my LemmaScript `//@` contracts even connect to Quint, or am I just duplicating my helpers twice?"*
 
-This led to the main technical idea of this case study: **a `--backend=quint` emitter (`tools/src/quint-emit.ts` on the `quint` branch of LemmaScript) that compiles LemmaScript’s Typed IR directly into a Quint contract module (`src/allocator.contracts.qnt`).**
+This led to the main technical idea of this case study: **a `--backend=quint` emitter ([`tools/src/quint-emit.ts`](https://github.com/midspiral/LemmaScript/blob/quint/tools/src/quint-emit.ts) on the [`quint` branch of LemmaScript](https://github.com/midspiral/LemmaScript/tree/quint)) that compiles LemmaScript’s Typed IR directly into a Quint contract module (`src/allocator.contracts.qnt`).**
 
 Why emit Quint from **LemmaScript contracts** rather than arbitrary TypeScript function bodies? Because Quint (like TLA+) intentionally forbids general recursion — while LemmaScript’s `//@ requires` and `//@ ensures` are *already* bounded first-order logic over finite collections!
 

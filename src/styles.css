@@ -90,6 +90,15 @@ body {
   font-size: 0.9rem;
 }
 
+.subtitle a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.subtitle a:hover {
+  text-decoration: underline;
+}
+
 .preset-bar {
   display: flex;
   flex-wrap: wrap;

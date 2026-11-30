@@ -231,7 +231,24 @@ export default function App() {
       <header className="topbar">
         <div className="brand-group">
           <span className="brand">quintet</span>
-          <span className="subtitle">timed seat holds &amp; FIFO waitlist · Quint + LemmaScript</span>
+          <span className="subtitle">
+            timed seat holds &amp; FIFO waitlist ·{" "}
+            <a href="https://quint-lang.org" target="_blank" rel="noreferrer">
+              Quint
+            </a>{" "}
+            +{" "}
+            <a href="https://github.com/midspiral/LemmaScript" target="_blank" rel="noreferrer">
+              LemmaScript
+            </a>{" "}
+            ·{" "}
+            <a href="https://github.com/midspiral/quintet-lemmascript/blob/main/BLOG.md" target="_blank" rel="noreferrer">
+              blog
+            </a>{" "}
+            ·{" "}
+            <a href="https://github.com/midspiral/quintet-lemmascript" target="_blank" rel="noreferrer">
+              source
+            </a>
+          </span>
         </div>
         <div className="preset-bar">
           {PRESETS.map((p, i) => (

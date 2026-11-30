@@ -1,6 +1,11 @@
 # Quintet
 
-A concert-hall **timed seat-hold & FIFO waitlist** reservation app built as a greenfield case study in combining **[Quint](https://quint-lang.org)** and **[LemmaScript](https://github.com/midspiral/LemmaScript)** in the same TypeScript codebase, bridged by a **`quint-connect`-style** model-based testing (MBT) harness.
+[![Verify](https://img.shields.io/github/actions/workflow/status/midspiral/quintet-lemmascript/verify.yml?branch=main&label=Verify)](https://github.com/midspiral/quintet-lemmascript/actions/workflows/verify.yml)
+[![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-4f46e5)](https://midspiral.github.io/quintet-lemmascript/)
+
+A concert-hall **timed seat-hold & FIFO waitlist** reservation app built as a greenfield case study in combining **[Quint](https://quint-lang.org)** and **[LemmaScript](https://github.com/midspiral/LemmaScript)** (including its [`quint` branch `--backend=quint`](https://github.com/midspiral/LemmaScript/tree/quint) contract emitter) in the same TypeScript codebase, bridged by a **`quint-connect`-style** model-based testing (MBT) harness.
+
+👉 **[Try the live single-page app](https://midspiral.github.io/quintet-lemmascript/)** · **[Read the blog post](BLOG.md)** · **[Follow the tutorial](TUTORIAL.md)**
 
 ## The three-layer verification architecture
 
