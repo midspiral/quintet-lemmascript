@@ -1,0 +1,39 @@
+name: Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lemmascript:
+    uses: midspiral/LemmaScript/.github/workflows/verify.yml@main
+    with:
+      backend: dafny
+
+  quint-and-mbt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Quint CLI
+        run: npm install -g @informalsystems/quint
+      - name: Verify Quint specs (Level 0 + Level 1)
+        run: npm run quint:ci
+      - name: Run smoke tests & quint-connect MBT
+        run: npm test && npm run test:mbt
+
+  ui-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install
+      - run: npm run typecheck
+      - name: Build single-file UI
+        run: npm run build
