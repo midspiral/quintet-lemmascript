@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { BoxOffice, type BoxOfficeEvent, type BoxOfficeSnapshot, type Hold } from "./boxOffice"
 import { pickNextWaitlisted } from "./allocator"
 
@@ -23,7 +23,12 @@ function seatRange(start: number, size: number): string {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<"light" | "dark">("light")
   const [presetIdx, setPresetIdx] = useState(0)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
   const officeRef = useRef<BoxOffice>(new BoxOffice(PRESETS[0].seats, PRESETS[0].ttl))
   const [snap, setSnap] = useState<BoxOfficeSnapshot>(() => officeRef.current.getSnapshot())
   const [user, setUser] = useState<string>("alice")
@@ -239,6 +244,14 @@ export default function App() {
               {p.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="pill"
+            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+            aria-label="Toggle color theme"
+          >
+            {theme === "light" ? "Dark" : "Light"}
+          </button>
         </div>
       </header>
 
