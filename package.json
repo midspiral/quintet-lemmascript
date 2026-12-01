@@ -10,12 +10,13 @@
     "typecheck": "tsc --noEmit",
     "test": "node test/smoke.mjs",
     "test:mbt": "node test/mbt.mjs",
-    "test:mutate": "node scripts/quint-mutate.mjs",
-    "quint:gen": "node scripts/quint-gen.mjs",
+    "test:mutate": "node scripts/mutate.mjs",
+    "verify:core": "node scripts/verify.mjs dafny",
+    "quint:gen": "node scripts/verify.mjs quint",
     "quint:abstract": "npm run quint:gen && quint typecheck specs/quintet.qnt && quint run specs/quintet.qnt --main=quintet_abstract --backend=typescript --invariant=SafetyInv --witnesses nonLeftmostPlacementWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1",
     "quint:check": "npm run quint:gen && quint typecheck specs/quintet.qnt && quint test specs/quintet.qnt --main=quintet --backend=typescript --max-samples=20 && quint run specs/quintet.qnt --main=quintet --backend=typescript --invariant=SafetyInv --witnesses fullHouseWitness cascadedPromotionWitness expiredConfirmRaceWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1",
     "quint:ci": "quint typecheck src/allocator.contracts.qnt && quint typecheck specs/quintet.qnt && quint run specs/quintet.qnt --main=quintet_abstract --backend=typescript --invariant=SafetyInv --witnesses nonLeftmostPlacementWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1 && quint test specs/quintet.qnt --main=quintet --backend=typescript --max-samples=20 && quint run specs/quintet.qnt --main=quintet --backend=typescript --invariant=SafetyInv --witnesses fullHouseWitness cascadedPromotionWitness expiredConfirmRaceWitness --max-steps=30 --max-samples=2000 --seed=0x42 --verbosity=1",
-    "verify:all": "npm run quint:abstract && npm run quint:check && npm test && npm run test:mbt && ../LemmaScript/tools/check.sh dafny"
+    "verify:all": "npm run quint:abstract && npm run quint:check && npm test && npm run test:mbt && npm run verify:core"
   },
   "dependencies": {
     "react": "^19.2.0",
