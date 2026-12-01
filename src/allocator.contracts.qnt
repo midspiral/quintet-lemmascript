@@ -174,7 +174,7 @@ module allocator_contracts {
 
   pure def confirmSeats_ensures(seats: List[Seat], holdId: int, res: List[Seat]): bool =
     ((res.length() == seats.length())) and
-    (0.to((seats.length() - 1)).forall(i => (if ((Seat_is_held(seats[i]) and (Seat_holdId(seats[i]) == holdId))) (Seat_is_confirmed(res[i]) and (Seat_holdId(res[i]) == holdId)) else (res[i] == seats[i])))) and
+    (seats.indices().forall(i => (if ((Seat_is_held(seats[i]) and (Seat_holdId(seats[i]) == holdId))) (Seat_is_confirmed(res[i]) and (Seat_holdId(res[i]) == holdId)) else (res[i] == seats[i])))) and
     ((countFree(res) == countFree(seats))) and
     ((countHeld(res) == (countHeld(seats) - countHeldBy(seats, holdId)))) and
     ((countConfirmed(res) == (countConfirmed(seats) + countHeldBy(seats, holdId))))
@@ -184,8 +184,8 @@ module allocator_contracts {
 
   pure def releaseSeats_ensures(seats: List[Seat], holdId: int, res: List[Seat]): bool =
     ((res.length() == seats.length())) and
-    (0.to((res.length() - 1)).forall(i => not(((Seat_is_held(res[i]) or Seat_is_confirmed(res[i])) and (Seat_holdId(res[i]) == holdId))))) and
-    (0.to((seats.length() - 1)).forall(i => (not(((Seat_is_held(seats[i]) or Seat_is_confirmed(seats[i])) and (Seat_holdId(seats[i]) == holdId))) implies (res[i] == seats[i])))) and
+    (res.indices().forall(i => not(((Seat_is_held(res[i]) or Seat_is_confirmed(res[i])) and (Seat_holdId(res[i]) == holdId))))) and
+    (seats.indices().forall(i => (not(((Seat_is_held(seats[i]) or Seat_is_confirmed(seats[i])) and (Seat_holdId(seats[i]) == holdId))) implies (res[i] == seats[i])))) and
     ((countFree(res) == (countFree(seats) + countOwnedBy(seats, holdId)))) and
     ((countOwnedBy(res, holdId) == 0))
 
@@ -210,11 +210,11 @@ module allocator_contracts {
     (((res == (-1)) or ((0 <= res) and (res < waitlist.length())))) and
     (((res >= 0) implies (findContiguous(seats, waitlist[res].partySize) >= 0))) and
     (((res >= 0) implies 0.to((res - 1)).forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1))))) and
-    (((res == (-1)) implies 0.to((waitlist.length() - 1)).forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1)))))
+    (((res == (-1)) implies waitlist.indices().forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1)))))
 
   // Nondeterministic oracle: ALL return values permitted by pickNextWaitlisted's LemmaScript contract
   pure def pickNextWaitlisted_valid(seats: List[Seat], waitlist: List[WaitEntry]): Set[int] =
-    Set((-1)).union(0.to((waitlist.length() - 1))).filter(_r => pickNextWaitlisted_ensures(seats, waitlist, _r))
+    Set((-1)).union(waitlist.indices()).filter(_r => pickNextWaitlisted_ensures(seats, waitlist, _r))
 
   // Contract-backed selector (unique when pickNextWaitlisted's contract is uniquely determining)
   pure def pickNextWaitlisted(seats: List[Seat], waitlist: List[WaitEntry]): int =
