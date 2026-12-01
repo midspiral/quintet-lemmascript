@@ -1,6 +1,8 @@
 # Code Against Contracts, Contracts Against the System: Combining LemmaScript, Quint, and `quint-connect`
 
-*A methodology — and a new `--backend=quint` contract emitter for LemmaScript — illustrated through **Quintet**, a verified concert-hall seat-hold and FIFO waitlist case study.*
+*A methodology — originally prototyped as `--backend=quint` in LemmaScript and now extracted into the standalone **[`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint)** package — illustrated through **Quintet**, a verified concert-hall seat-hold and FIFO waitlist case study.*
+
+> **Update:** Since this post was first written, the Quint contract emitter, automated mutation tester, and lossless `quint-connect` harness have been extracted into [`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint) (consuming `LemmaScript/main`'s `lsc info --typed --bodies`), and Quintet has been migrated onto it. Read the follow-up overview in [`lemmascript-quint/BLOG.md`](https://github.com/midspiral/lemmascript-quint/blob/main/BLOG.md) covering Quintet alongside three newer case studies (**Folio**, **Baton**, and **Runoff**).
 
 ---
 
@@ -228,6 +230,19 @@ To keep the claims grounded:
 - **List-returning helpers in `--backend=quint`:** scalar/index contracts compile cleanly into nondeterministic `.filter(...)` oracles (`findContiguous_valid`), whereas list-returning helpers (`makeFreeSeats`, `holdBlock`, `confirmSeats`, `releaseSeats`) rely on recognizing structural fold/map/slice patterns (more complex imperative loops still fall back to checking `<fn>_ensures`).
 - **Cascading promotions in `quintet_abstract`:** `requestHold` exercises the parameterized `chooseStart(seats, k).oneOf()`, while `promoteWaitlist` currently calls the deterministic `findContiguous` selector inside `foldl`.
 - **Empirical vs. deductive shell refinement:** `allocator.ts` is deductively proved for all $N$; `boxOffice.ts` is empirically locked to `specs/quintet.qnt` across 60 traces / 1,860 steps on $N = 5$; the React DOM (`src/App.tsx`) and any real network/database deployment sit outside the proof boundary.
+
+---
+
+## Where this went next: `lemmascript-quint` & more case studies
+
+The prototype `--backend=quint` emitter and zero-dependency `quint-connect` runner built for Quintet have since evolved into the standalone **[`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint)** package ([introductory blog post](https://github.com/midspiral/lemmascript-quint/blob/main/BLOG.md) · [plain-English translation spec](https://github.com/midspiral/lemmascript-quint/blob/main/TRANSLATION.md)), adding automated clause & sub-conjunct mutation testing (`mutate`), lossless `bigint`/`Set`/`Map` async model-based testing (`lemmascript-quint/connect`), and exhaustive TLC verification (`verify`).
+
+Quintet is now one of four apps verified continuously against `lemmascript-quint`:
+
+- [**Quintet**](https://github.com/midspiral/quintet-lemmascript) ([live demo](https://midspiral.github.io/quintet-lemmascript/)) — contiguous seat holds & FIFO waitlist (this post).
+- [**Folio**](https://github.com/midspiral/folio-lemmascript) ([folio.lemmascript.app](https://folio.lemmascript.app/)) — offline-first CRDT shared checklist on Cloudflare Workers + IndexedDB; async `Sync` MBT caught a real production TOCTOU bug in `Sync.send()`.
+- [**Baton**](https://github.com/midspiral/baton-lemmascript) ([live demo](https://midspiral.github.io/baton-lemmascript/)) — lease-based job queue with monotonic fencing tokens, interactive step-by-step playbooks, and sub-conjunct mutation on `canAcceptToken`.
+- [**Runoff**](https://github.com/midspiral/runoff-lemmascript) ([runoff.lemmascript.app](https://runoff.lemmascript.app/)) — live Instant-Runoff Voting group poll app on Cloudflare Workers + SQLite Durable Objects, with `Set`/4-variant ADT contracts and 100% exhaustive TLC verification.
 
 ---
 
