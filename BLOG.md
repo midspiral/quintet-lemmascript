@@ -2,7 +2,7 @@
 
 *A methodology — originally prototyped as `--backend=quint` in LemmaScript and now extracted into the standalone **[`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint)** package — illustrated through **Quintet**, a verified concert-hall seat-hold and FIFO waitlist case study.*
 
-> **Update:** Since this post was first written, the Quint contract emitter, automated mutation tester, and lossless `quint-connect` harness have been extracted into [`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint) (consuming `LemmaScript/main`'s `lsc info --typed --bodies`), and Quintet has been migrated onto it. Read the follow-up overview in [`lemmascript-quint/BLOG.md`](https://github.com/midspiral/lemmascript-quint/blob/main/BLOG.md) covering Quintet alongside three newer case studies (**Folio**, **Baton**, and **Runoff**).
+> **Update:** Since this post was first written, the Quint contract emitter, automated mutation tester, and lossless `quint-connect` harness have been extracted into [`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint) (consuming `LemmaScript/main`'s `lsc info --typed --bodies`), and Quintet has been migrated onto it. Read the follow-up overview in [lemmascript-quint: Checking LemmaScript Contracts Against Quint Protocols](https://midspiral.com/blog/lemmascript-quint-checking-lemmascript-contracts-against-quint-protocols/) covering Quintet alongside three newer case studies (**Folio**, **Baton**, and **Runoff**).
 
 ---
 
@@ -235,7 +235,7 @@ To keep the claims grounded:
 
 ## Where this went next: `lemmascript-quint` & more case studies
 
-The prototype `--backend=quint` emitter and zero-dependency `quint-connect` runner built for Quintet have since evolved into the standalone **[`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint)** package ([introductory blog post](https://github.com/midspiral/lemmascript-quint/blob/main/BLOG.md) · [plain-English translation spec](https://github.com/midspiral/lemmascript-quint/blob/main/TRANSLATION.md)), adding automated clause & sub-conjunct mutation testing (`mutate`), lossless `bigint`/`Set`/`Map` async model-based testing (`lemmascript-quint/connect`), and exhaustive TLC verification (`verify`).
+The prototype `--backend=quint` emitter and zero-dependency `quint-connect` runner built for Quintet have since evolved into the standalone **[`lemmascript-quint`](https://github.com/midspiral/lemmascript-quint)** package ([introductory blog post](https://midspiral.com/blog/lemmascript-quint-checking-lemmascript-contracts-against-quint-protocols/) · [plain-English translation spec](https://github.com/midspiral/lemmascript-quint/blob/main/TRANSLATION.md)), adding automated clause & sub-conjunct mutation testing (`mutate`), lossless `bigint`/`Set`/`Map` async model-based testing (`lemmascript-quint/connect`), and exhaustive TLC verification (`verify`).
 
 Quintet is now one of four apps verified continuously against `lemmascript-quint`:
 
