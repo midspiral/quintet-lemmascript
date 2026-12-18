@@ -34,6 +34,7 @@ export interface WaitEntry {
 
 export function countFree(seats: Seat[]): number {
   //@ verify
+  //@ contract Returns a number between 0 and seats.length, inclusive (the counting semantics themselves come from the function body, not the ensures clause).
   //@ decreases seats.length
   //@ ensures 0 <= \result && \result <= seats.length
   if (seats.length === 0) return 0
@@ -42,6 +43,7 @@ export function countFree(seats: Seat[]): number {
 
 export function countHeld(seats: Seat[]): number {
   //@ verify
+  //@ contract Returns a number between 0 and seats.length, inclusive (the counting semantics themselves come from the function body, not the ensures clause).
   //@ decreases seats.length
   //@ ensures 0 <= \result && \result <= seats.length
   if (seats.length === 0) return 0
@@ -50,6 +52,7 @@ export function countHeld(seats: Seat[]): number {
 
 export function countConfirmed(seats: Seat[]): number {
   //@ verify
+  //@ contract Returns a number between 0 and seats.length, inclusive (the counting semantics themselves come from the function body, not the ensures clause).
   //@ decreases seats.length
   //@ ensures 0 <= \result && \result <= seats.length
   if (seats.length === 0) return 0
@@ -58,6 +61,7 @@ export function countConfirmed(seats: Seat[]): number {
 
 export function countHeldBy(seats: Seat[], holdId: number): number {
   //@ verify
+  //@ contract Returns a number between 0 and countHeld(seats), inclusive (the counting semantics themselves come from the function body, not the ensures clause).
   //@ decreases seats.length
   //@ ensures 0 <= \result && \result <= countHeld(seats)
   if (seats.length === 0) return 0
@@ -68,6 +72,7 @@ export function countHeldBy(seats: Seat[], holdId: number): number {
 
 export function countOwnedBy(seats: Seat[], holdId: number): number {
   //@ verify
+  //@ contract Returns a number between 0 and seats.length, inclusive (the counting semantics themselves come from the function body, not the ensures clause).
   //@ decreases seats.length
   //@ ensures 0 <= \result && \result <= seats.length
   if (seats.length === 0) return 0
@@ -80,6 +85,7 @@ export function countOwnedBy(seats: Seat[], holdId: number): number {
 // exactly one of {free, held, confirmed}.
 export function seatConservation(seats: Seat[]): boolean {
   //@ verify
+  //@ contract Establishes that countFree, countHeld, and countConfirmed sum to seats.length (the boolean return value itself is not constrained).
   //@ decreases seats.length
   //@ ensures countFree(seats) + countHeld(seats) + countConfirmed(seats) === seats.length
   if (seats.length === 0) return true
@@ -90,6 +96,7 @@ export function seatConservation(seats: Seat[]): boolean {
 
 export function isFreeRun(seats: Seat[], start: number, k: number): boolean {
   //@ verify
+  //@ contract For an in-bounds range [start, start + k), returns true if and only if every seat in that range has tag "free".
   //@ requires 0 <= start && 0 <= k && start + k <= seats.length
   //@ decreases k
   //@ ensures \result === forall(j, start <= j && j < start + k ==> seats[j].tag === "free")
@@ -100,6 +107,7 @@ export function isFreeRun(seats: Seat[], start: number, k: number): boolean {
 
 export function isFreeBlock(seats: Seat[], start: number, k: number): boolean {
   //@ verify
+  //@ contract Returns true if and only if k > 0, [start, start + k) is within bounds of seats, and every seat in that range has tag "free".
   //@ ensures \result === (0 <= start && 0 < k && start + k <= seats.length && forall(j, start <= j && j < start + k ==> seats[j].tag === "free"))
   if (start < 0 || k <= 0 || start + k > seats.length) return false
   return isFreeRun(seats, start, k)
@@ -107,6 +115,7 @@ export function isFreeBlock(seats: Seat[], start: number, k: number): boolean {
 
 export function findContiguousFrom(seats: Seat[], k: number, start: number): number {
   //@ verify
+  //@ contract For k > 0 and start >= 0, returns the smallest index at or after start where an in-bounds free block of length k begins, or -1 if no such block starts at or after start.
   //@ requires k > 0 && 0 <= start
   //@ decreases seats.length - start
   //@ ensures \result === -1 || (start <= \result && \result + k <= seats.length)
@@ -121,6 +130,7 @@ export function findContiguousFrom(seats: Seat[], k: number, start: number): num
 // Finds the leftmost contiguous block of k free seats, or -1 if none exists.
 export function findContiguous(seats: Seat[], k: number): number {
   //@ verify
+  //@ contract Returns -1 when k <= 0; otherwise returns the smallest in-bounds index where a free block of length k begins, or -1 if no such block exists.
   //@ ensures k <= 0 ==> \result === -1
   //@ ensures \result === -1 || (0 <= \result && \result + k <= seats.length)
   //@ ensures \result >= 0 ==> isFreeBlock(seats, \result, k)
@@ -134,6 +144,7 @@ export function findContiguous(seats: Seat[], k: number): number {
 
 export function makeFreeSeats(n: number): Seat[] {
   //@ verify
+  //@ contract For n >= 0, returns a list of n seats all with tag "free", with countFree equal to n and countHeld and countConfirmed both 0.
   //@ requires n >= 0
   //@ decreases n
   //@ ensures \result.length === n
@@ -150,6 +161,7 @@ export function makeFreeSeats(n: number): Seat[] {
 // shifts exactly k seats from Free to Held.
 export function holdBlock(seats: Seat[], start: number, k: number, holdId: number): Seat[] {
   //@ verify
+  //@ contract Given an in-bounds range [start, start + k) of free seats, returns a same-length seat list where those k seats are held by holdId, all other seats are unchanged, countFree decreases by k, countHeld increases by k, and countConfirmed is unchanged.
   //@ requires 0 <= start && 0 <= k && start + k <= seats.length
   //@ requires forall(j, start <= j && j < start + k ==> seats[j].tag === "free")
   //@ decreases seats.length
@@ -170,6 +182,7 @@ export function holdBlock(seats: Seat[], start: number, k: number, holdId: numbe
 // Flips every seat held by holdId to confirmed; leaves all other seats unchanged.
 export function confirmSeats(seats: Seat[], holdId: number): Seat[] {
   //@ verify
+  //@ contract Returns a same-length seat list where every seat held by holdId becomes confirmed with holdId and all other seats are unchanged, preserving countFree while shifting countHeldBy(seats, holdId) from countHeld to countConfirmed.
   //@ decreases seats.length
   //@ ensures \result.length === seats.length
   //@ ensures forall(i, 0 <= i && i < seats.length ==> (seats[i].tag === "held" && seats[i].holdId === holdId ? (\result[i].tag === "confirmed" && \result[i].holdId === holdId) : \result[i] === seats[i]))
@@ -189,6 +202,7 @@ export function confirmSeats(seats: Seat[], holdId: number): Seat[] {
 // bookings untouched and guarantees zero leaked seats for holdId.
 export function releaseSeats(seats: Seat[], holdId: number): Seat[] {
   //@ verify
+  //@ contract Returns a same-length seat list leaving all seats not owned (held or confirmed) by holdId unchanged, with no remaining seats held or confirmed by holdId, countOwnedBy(result, holdId) equal to 0, and countFree increased by countOwnedBy(seats, holdId).
   //@ decreases seats.length
   //@ ensures \result.length === seats.length
   //@ ensures forall(i, 0 <= i && i < \result.length ==> !(( \result[i].tag === "held" || \result[i].tag === "confirmed") && \result[i].holdId === holdId))
@@ -208,6 +222,7 @@ export function releaseSeats(seats: Seat[], holdId: number): Seat[] {
 
 export function pickNextWaitlistedFrom(seats: Seat[], waitlist: WaitEntry[], idx: number): number {
   //@ verify
+  //@ contract Starting at index idx (0 <= idx <= waitlist.length), returns the smallest index at or after idx whose party fits in seats (findContiguous >= 0), or -1 if no party from idx onward fits.
   //@ requires 0 <= idx && idx <= waitlist.length
   //@ decreases waitlist.length - idx
   //@ ensures \result === -1 || (idx <= \result && \result < waitlist.length)
@@ -223,6 +238,7 @@ export function pickNextWaitlistedFrom(seats: Seat[], waitlist: WaitEntry[], idx
 // or -1 if no waitlisted party currently fits.
 export function pickNextWaitlisted(seats: Seat[], waitlist: WaitEntry[]): number {
   //@ verify
+  //@ contract Returns the smallest index in waitlist whose party fits in seats (findContiguous >= 0), or -1 if no waitlisted party fits.
   //@ ensures \result === -1 || (0 <= \result && \result < waitlist.length)
   //@ ensures \result >= 0 ==> findContiguous(seats, waitlist[\result].partySize) >= 0
   //@ ensures \result >= 0 ==> forall(j, 0 <= j && j < \result ==> findContiguous(seats, waitlist[j].partySize) === -1)
