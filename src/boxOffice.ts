@@ -67,8 +67,8 @@ export type CancelHoldResult =
   | { kind: "rejected" }
 
 export class BoxOffice {
-  readonly numSeats: number
-  readonly holdTtl: number
+  numSeats: number
+  holdTtl: number
   private now = 0
   private seats: Seat[]
   private holds: Map<number, Hold> = new Map()
@@ -79,6 +79,19 @@ export class BoxOffice {
     this.numSeats = numSeats
     this.holdTtl = holdTtl
     this.seats = makeFreeSeats(numSeats) // VERIFIED
+  }
+
+  restoreSnapshot(snap: BoxOfficeSnapshot): void {
+    this.numSeats = snap.numSeats
+    this.holdTtl = snap.holdTtl
+    this.now = snap.now
+    this.seats = snap.seats.map((s) => ({ ...s }))
+    this.holds = new Map()
+    for (const [k, h] of Object.entries(snap.holds)) {
+      this.holds.set(Number(k), { ...h })
+    }
+    this.waitlist = snap.waitlist.map((w) => ({ ...w }))
+    this.nextHoldId = snap.nextHoldId
   }
 
   getSnapshot(): BoxOfficeSnapshot {

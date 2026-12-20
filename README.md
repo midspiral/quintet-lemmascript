@@ -51,3 +51,17 @@ npm run dev
 ```
 
 Try the built-in **Demo: Expiry Race** (watch a late checkout lose the race to expiry and auto-promote the waitlist) and **Demo: Cascading Waitlist** (cancel one 3-seat confirmed booking and watch two waitlisted parties promote in FIFO order), or switch to the **15-seat Chamber Hall** / **30-seat Recital Hall** powered by the exact same LemmaScript-verified `src/allocator.ts`.
+
+## Branch `raft`: Replicated Quintet on `raft-lemmascript`
+
+This `raft` branch composes two independently verified LemmaScript + Quint systems into a fault-tolerant, replicated concert-hall box office (**41 Quintet Dafny VCs + 107 Raft Dafny VCs = 148 VCs**):
+
+- **[`src/boxOfficeStateMachine.ts`](src/boxOfficeStateMachine.ts)** — implements `raft-lemmascript/browser`'s `StateMachine` around `BoxOffice` + `allocator.ts`, serializing every seat mutation (`requestHold`, `confirmHold`, `cancelHold`, `tick`, `sweepExpired`, `leaveWaitlist`, `reset`) through Raft's linearizable log and compacting full hall state into §7 Raft snapshots.
+- **[`src/App.tsx`](src/App.tsx)** — runs a live 3-node (expandable to 4-node via §6 Joint Consensus) `RaftServer` cluster right in the browser with **Kill / Restart WAL**, **Isolate / Heal**, **Book on Node** (redirects/rejects on isolated minorities), automatic §7 snapshots, and live replica-convergence badges.
+- **[`test/raft-boxoffice.test.ts`](test/raft-boxoffice.test.ts)** — multi-node integration tests covering `FileStorage` WAL crash/reload mid-checkout, partition minority rejection, §7 compaction + `InstallSnapshot`, §6 `{s1,s2,s3} → {s2,s3,s4}` membership transfer, and real `HttpTransport` (`node:http`).
+- **[`src/boxOffice-cli.ts`](src/boxOffice-cli.ts) & [`scripts/demo-raft-boxoffice.mjs`](scripts/demo-raft-boxoffice.mjs)** — real multi-process HTTP Box Office server and 1-command 4-process OS demo (`SIGKILL` mid-checkout, WAL reload, §7 snapshot, §6 swap):
+
+```sh
+npm test           # Smoke tests + multi-node Raft BoxOffice integration tests (FileStorage + HttpTransport)
+npm run demo:raft  # Live 4-process OS demo over real TCP/HTTP with SIGKILL, WAL recovery, §7 & §6
+```

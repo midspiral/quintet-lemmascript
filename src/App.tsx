@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react"
-import { BoxOffice, type BoxOfficeEvent, type BoxOfficeSnapshot, type Hold } from "./boxOffice"
+import {
+  InMemoryNetwork,
+  InMemoryTransport,
+  MemoryStorage,
+  RaftServer,
+  type RaftMessage,
+} from "raft-lemmascript/browser"
 import { pickNextWaitlisted } from "./allocator"
+import { type BoxOfficeEvent, type BoxOfficeSnapshot, type Hold } from "./boxOffice"
+import {
+  BoxOfficeStateMachine,
+  type BoxOfficeCommand,
+  type BoxOfficeCommandResult,
+} from "./boxOfficeStateMachine"
 
 const SHOPPERS = ["alice", "bob", "carol", "dana", "eli"] as const
 
@@ -18,208 +30,517 @@ const PRESETS = [
   { id: "recital", label: "Recital Hall (30 seats · TTL 5)", seats: 30, ttl: 5 },
 ] as const
 
+interface ManagedReplica {
+  id: string
+  storage: MemoryStorage
+  sm: BoxOfficeStateMachine
+  server: RaftServer<BoxOfficeCommandResult>
+  crashed: boolean
+}
+
+interface ReplicaView {
+  id: string
+  crashed: boolean
+  isolated: boolean
+  role: string
+  term: number
+  commitIndex: number
+  snapshotIndex: number
+  logLen: number
+  configText: string
+  inJoint: boolean
+  snapshot: BoxOfficeSnapshot
+}
+
 function seatRange(start: number, size: number): string {
   return size === 1 ? `seat #${start + 1}` : `seats #${start + 1}–#${start + size}`
+}
+
+function formatCfg(cfg: { oldMembers: string[]; newMembers: string[]; inJoint: boolean }): string {
+  return cfg.inJoint ? `JOINT(${cfg.newMembers.join(",")})` : `[${cfg.oldMembers.join(",")}]`
 }
 
 export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [presetIdx, setPresetIdx] = useState(0)
+  const [user, setUser] = useState<string>("alice")
+  const [partySize, setPartySize] = useState<number>(2)
+  const [hoverHoldId, setHoverHoldId] = useState<number | null>(null)
+  const [replicas, setReplicas] = useState<ReplicaView[]>([])
+  const [inspectId, setInspectId] = useState<string>("auto")
+  const [rpcStats, setRpcStats] = useState({ total: 0, snapshots: 0, dropped: 0 })
+  const rpcStatsRef = useRef({ total: 0, snapshots: 0, dropped: 0 })
+  const [log, setLog] = useState<BoxOfficeEvent[]>([
+    {
+      at: 0,
+      kind: "info",
+      message: "3-node Raft cluster booting (S1, S2, S3). Every booking commits through consensus!",
+    },
+  ])
+
+  const netRef = useRef<InMemoryNetwork | null>(null)
+  const nodesRef = useRef<Map<string, ManagedReplica>>(new Map())
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
-  const officeRef = useRef<BoxOffice>(new BoxOffice(PRESETS[0].seats, PRESETS[0].ttl))
-  const [snap, setSnap] = useState<BoxOfficeSnapshot>(() => officeRef.current.getSnapshot())
-  const [user, setUser] = useState<string>("alice")
-  const [partySize, setPartySize] = useState<number>(2)
-  const [hoverHoldId, setHoverHoldId] = useState<number | null>(null)
-  const [log, setLog] = useState<BoxOfficeEvent[]>([
-    { at: 0, kind: "info", message: "Box office open. Request contiguous seats or try a race scenario." },
-  ])
 
-  const sync = (entries: BoxOfficeEvent[] = []) => {
-    const next = officeRef.current.getSnapshot()
-    setSnap(next)
-    if (entries.length > 0) {
-      setLog((prev) => [...entries.reverse(), ...prev].slice(0, 30))
-    }
+  const appendLog = (entries: BoxOfficeEvent[]) => {
+    if (entries.length === 0) return
+    setLog((prev) => [...entries.reverse(), ...prev].slice(0, 35))
   }
 
-  const switchPreset = (idx: number) => {
+  const refresh = () => {
+    const net = netRef.current
+    if (!net) return
+    const views: ReplicaView[] = []
+    for (const m of nodesRef.current.values()) {
+      const n = m.server.isRunning ? m.server.node : null
+      views.push({
+        id: m.id,
+        crashed: m.crashed,
+        isolated: net.isIsolated(m.id),
+        role: n ? n.role : "crashed",
+        term: n ? n.currentTerm : 0,
+        commitIndex: n ? n.commitIndex : 0,
+        snapshotIndex: n ? n.snapshotIndex : 0,
+        logLen: n ? n.log.length : 0,
+        configText: n ? formatCfg(n.config) : "offline",
+        inJoint: n ? n.config.inJoint : false,
+        snapshot: m.sm.getSnapshot(),
+      })
+    }
+    setReplicas(views)
+    setRpcStats({ ...rpcStatsRef.current })
+  }
+
+  const spawnReplica = async (
+    id: string,
+    peers: string[],
+    seats: number,
+    ttl: number,
+    existingStorage?: MemoryStorage,
+  ) => {
+    const net = netRef.current!
+    const storage = existingStorage ?? new MemoryStorage()
+    const sm = new BoxOfficeStateMachine(seats, ttl)
+    const transport = new InMemoryTransport(id, net)
+    const server = new RaftServer<BoxOfficeCommandResult>({
+      id,
+      peers,
+      storage,
+      transport,
+      stateMachine: sm,
+      tickIntervalMs: 30,
+      electionTimeoutMin: 5,
+      electionTimeoutMax: 10,
+      heartbeatInterval: 2,
+      snapshotThreshold: 6,
+    })
+    const managed: ManagedReplica = { id, storage, sm, server, crashed: false }
+    nodesRef.current.set(id, managed)
+    await server.start()
+    return managed
+  }
+
+  const bootCluster = async (seats: number, ttl: number) => {
+    await Promise.all([...nodesRef.current.values()].map((m) => m.server.stop()))
+    nodesRef.current.clear()
+    rpcStatsRef.current = { total: 0, snapshots: 0, dropped: 0 }
+
+    const net = new InMemoryNetwork()
+    net.onMessage = (msg: RaftMessage, dropped: boolean) => {
+      if (dropped) {
+        rpcStatsRef.current.dropped += 1
+        return
+      }
+      rpcStatsRef.current.total += 1
+      if (msg.type === "InstallSnapshotReq") {
+        rpcStatsRef.current.snapshots += 1
+        appendLog([
+          {
+            at: 0,
+            kind: "promote",
+            message: `Raft §7 InstallSnapshot ${msg.from.toUpperCase()} → ${msg.to.toUpperCase()} (index #${msg.lastIncludedIndex}, term ${msg.lastIncludedTerm}).`,
+          },
+        ])
+      }
+    }
+    netRef.current = net
+
+    await Promise.all([
+      spawnReplica("s1", ["s2", "s3"], seats, ttl),
+      spawnReplica("s2", ["s1", "s3"], seats, ttl),
+      spawnReplica("s3", ["s1", "s2"], seats, ttl),
+    ])
+    setInspectId("auto")
+    refresh()
+  }
+
+  useEffect(() => {
+    void bootCluster(PRESETS[0].seats, PRESETS[0].ttl)
+    const poll = setInterval(refresh, 110)
+    return () => {
+      clearInterval(poll)
+      void Promise.all([...nodesRef.current.values()].map((m) => m.server.stop()))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const getActiveLeader = (): ManagedReplica | undefined => {
+    const leaders = [...nodesRef.current.values()].filter(
+      (m) => !m.crashed && m.server.isRunning && m.server.node.role === "leader",
+    )
+    if (leaders.length === 0) return undefined
+    return leaders.sort((a, b) => b.server.node.currentTerm - a.server.node.currentTerm)[0]
+  }
+
+  const proposeCmd = async (
+    cmd: BoxOfficeCommand,
+    targetOverride?: string,
+  ): Promise<{ ok: boolean; index?: number; leaderId?: string; result?: BoxOfficeCommandResult; error?: string }> => {
+    const target = targetOverride ? nodesRef.current.get(targetOverride) : getActiveLeader()
+    if (!target || target.crashed) {
+      return { ok: false, error: "No Raft leader available (electing or no quorum)" }
+    }
+    const res = await target.server.propose(JSON.stringify(cmd), 1200)
+    refresh()
+    if (!res.ok) {
+      return { ok: false, leaderId: target.id, error: res.error ?? "Commit failed (no majority quorum)" }
+    }
+    return { ok: true, index: res.index, leaderId: target.id, result: res.result }
+  }
+
+  const switchPreset = async (idx: number) => {
     const p = PRESETS[idx]
     setPresetIdx(idx)
-    officeRef.current = new BoxOffice(p.seats, p.ttl)
     setHoverHoldId(null)
     setPartySize((k) => Math.min(k, Math.min(5, p.seats)))
-    setSnap(officeRef.current.getSnapshot())
-    setLog([{ at: 0, kind: "info", message: `Switched to ${p.label}.` }])
-  }
-
-  const onRequest = () => {
-    const bo = officeRef.current
-    const t = bo.getSnapshot().now
-    const res = bo.requestHold(user, partySize)
-    if (res.kind === "held") {
-      sync([
+    const r = await proposeCmd({ op: "reset", numSeats: p.seats, holdTtl: p.ttl })
+    if (r.ok) {
+      appendLog([
         {
-          at: t,
-          kind: "ok",
-          message: `${user} held ${seatRange(res.hold.start, res.hold.partySize)} (hold #${res.hold.id}, expires t=${res.hold.expiresAt}).`,
-        },
-      ])
-    } else if (res.kind === "waitlisted") {
-      sync([
-        {
-          at: t,
+          at: 0,
           kind: "info",
-          message: `No contiguous block of ${partySize} free — ${user} joined the FIFO waitlist.`,
+          message: `[Raft #${r.index} via ${r.leaderId?.toUpperCase()}] Switched hall to ${p.label}.`,
         },
       ])
     } else {
-      sync([{ at: t, kind: "warn", message: `${user} is already on the waitlist.` }])
+      appendLog([{ at: 0, kind: "warn", message: `Reset rejected: ${r.error}` }])
     }
   }
 
-  const onConfirm = (hid: number) => {
-    const bo = officeRef.current
-    const t = bo.getSnapshot().now
-    const res = bo.confirmHold(hid)
-    if (res.kind === "confirmed") {
-      sync([
+  const onRequest = async (targetNode?: string) => {
+    const r = await proposeCmd({ op: "requestHold", user, partySize }, targetNode)
+    if (!r.ok || !r.result || r.result.op !== "requestHold") {
+      appendLog([
         {
-          at: t,
+          at: snap.now,
+          kind: "warn",
+          message: `Booking rejected by ${targetNode?.toUpperCase() ?? "cluster"}: ${r.error}`,
+        },
+      ])
+      return
+    }
+    const res = r.result.res
+    const tag = `[Raft #${r.index} · ${r.leaderId?.toUpperCase()}]`
+    if (res.kind === "held") {
+      appendLog([
+        {
+          at: snap.now,
           kind: "ok",
-          message: `${res.hold.user} confirmed hold #${hid} (${seatRange(res.hold.start, res.hold.partySize)}).`,
+          message: `${tag} ${user} held ${seatRange(res.hold.start, res.hold.partySize)} (hold #${res.hold.id}, expires t=${res.hold.expiresAt}).`,
+        },
+      ])
+    } else if (res.kind === "waitlisted") {
+      appendLog([
+        {
+          at: snap.now,
+          kind: "info",
+          message: `${tag} No contiguous block of ${partySize} free — ${user} joined FIFO waitlist.`,
+        },
+      ])
+    } else {
+      appendLog([{ at: snap.now, kind: "warn", message: `${tag} ${user} is already on the waitlist.` }])
+    }
+  }
+
+  const onConfirm = async (hid: number) => {
+    const r = await proposeCmd({ op: "confirmHold", holdId: hid })
+    if (!r.ok || !r.result || r.result.op !== "confirmHold") {
+      appendLog([{ at: snap.now, kind: "warn", message: `Confirm failed: ${r.error}` }])
+      return
+    }
+    const res = r.result.res
+    const tag = `[Raft #${r.index} · ${r.leaderId?.toUpperCase()}]`
+    if (res.kind === "confirmed") {
+      appendLog([
+        {
+          at: snap.now,
+          kind: "ok",
+          message: `${tag} ${res.hold.user} confirmed hold #${hid} (${seatRange(res.hold.start, res.hold.partySize)}).`,
         },
       ])
     } else if (res.kind === "alreadyConfirmed") {
-      sync([
+      appendLog([
         {
-          at: t,
+          at: snap.now,
           kind: "info",
-          message: `Idempotent retry: hold #${hid} (${res.hold.user}) was already confirmed — no duplicate charge or seats.`,
+          message: `${tag} Idempotent retry: hold #${hid} (${res.hold.user}) already confirmed.`,
         },
       ])
     } else if (res.kind === "expiredOnConfirm") {
       const evs: BoxOfficeEvent[] = [
         {
-          at: t,
+          at: snap.now,
           kind: "warn",
-          message: `Checkout lost race to expiry! Hold #${hid} (${res.hold.user}) expired at t=${res.hold.expiresAt}; seats released.`,
+          message: `${tag} Checkout lost race to expiry! Hold #${hid} expired at t=${res.hold.expiresAt}; seats released.`,
         },
       ]
       for (const p of res.promoted) {
         evs.push({
-          at: t,
+          at: snap.now,
           kind: "promote",
-          message: `Waitlist promoted ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}, expires t=${p.expiresAt}).`,
+          message: `Waitlist promoted ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}).`,
         })
       }
-      sync(evs)
+      appendLog(evs)
     } else {
-      sync([{ at: t, kind: "warn", message: `Hold #${hid} cannot be confirmed (${res.reason}).` }])
+      appendLog([{ at: snap.now, kind: "warn", message: `${tag} Hold #${hid} rejected (${res.reason}).` }])
     }
   }
 
-  const onCancel = (hid: number) => {
-    const bo = officeRef.current
-    const t = bo.getSnapshot().now
-    const res = bo.cancelHold(hid)
+  const onCancel = async (hid: number) => {
+    const r = await proposeCmd({ op: "cancelHold", holdId: hid })
+    if (!r.ok || !r.result || r.result.op !== "cancelHold") {
+      appendLog([{ at: snap.now, kind: "warn", message: `Cancel failed: ${r.error}` }])
+      return
+    }
+    const res = r.result.res
     if (res.kind === "cancelled") {
       const evs: BoxOfficeEvent[] = [
         {
-          at: t,
+          at: snap.now,
           kind: "info",
-          message: `Cancelled hold #${hid} (${res.hold.user}, ${seatRange(res.hold.start, res.hold.partySize)}).`,
+          message: `[Raft #${r.index} · ${r.leaderId?.toUpperCase()}] Cancelled hold #${hid} (${res.hold.user}).`,
         },
       ]
       for (const p of res.promoted) {
         evs.push({
-          at: t,
+          at: snap.now,
           kind: "promote",
-          message: `Cascading promotion: ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}, expires t=${p.expiresAt}).`,
+          message: `Cascading promotion: ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}).`,
         })
       }
-      sync(evs)
+      appendLog(evs)
     }
   }
 
-  const onTick = () => {
-    const nextNow = officeRef.current.tick()
-    sync([{ at: nextNow, kind: "info", message: `Clock advanced to t=${nextNow} (sweeper has not run yet).` }])
+  const onTick = async () => {
+    const r = await proposeCmd({ op: "tick" })
+    if (r.ok && r.result && r.result.op === "tick") {
+      appendLog([
+        {
+          at: r.result.now,
+          kind: "info",
+          message: `[Raft #${r.index}] Clock advanced to t=${r.result.now} across all replicas.`,
+        },
+      ])
+    } else {
+      appendLog([{ at: snap.now, kind: "warn", message: `Tick failed: ${r.error}` }])
+    }
   }
 
-  const onSweep = () => {
-    const bo = officeRef.current
-    const t = bo.getSnapshot().now
-    const { expiredIds, promoted } = bo.sweepExpired()
+  const onSweep = async () => {
+    const r = await proposeCmd({ op: "sweepExpired" })
+    if (!r.ok || !r.result || r.result.op !== "sweepExpired") {
+      appendLog([{ at: snap.now, kind: "warn", message: `Sweep failed: ${r.error}` }])
+      return
+    }
+    const { expiredIds, promoted } = r.result
     if (expiredIds.length === 0) {
-      sync([{ at: t, kind: "info", message: "Sweeper ran — no expired active holds." }])
+      appendLog([{ at: snap.now, kind: "info", message: `[Raft #${r.index}] Sweeper ran — no expired holds.` }])
       return
     }
     const evs: BoxOfficeEvent[] = [
-      { at: t, kind: "warn", message: `Sweeper expired hold(s) ${expiredIds.map((x) => `#${x}`).join(", ")}.` },
+      { at: snap.now, kind: "warn", message: `[Raft #${r.index}] Sweeper expired ${expiredIds.map((x) => `#${x}`).join(", ")}.` },
     ]
     for (const p of promoted) {
       evs.push({
-        at: t,
+        at: snap.now,
         kind: "promote",
-        message: `Waitlist promoted ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}, expires t=${p.expiresAt}).`,
+        message: `Waitlist promoted ${p.user} → hold #${p.id} (${seatRange(p.start, p.partySize)}).`,
       })
     }
-    sync(evs)
+    appendLog(evs)
   }
 
-  const onLeaveWaitlist = (u: string) => {
-    const t = officeRef.current.getSnapshot().now
-    officeRef.current.leaveWaitlist(u)
-    sync([{ at: t, kind: "info", message: `${u} left the waitlist.` }])
+  const onLeaveWaitlist = async (u: string) => {
+    const r = await proposeCmd({ op: "leaveWaitlist", user: u })
+    if (r.ok) {
+      appendLog([{ at: snap.now, kind: "info", message: `[Raft #${r.index}] ${u} left the waitlist.` }])
+    }
   }
 
-  // One-click demo: sets up the exact checkout-vs-expiry race on the 5-seat Quintet row!
-  const loadExpiryRaceDemo = () => {
+  const loadExpiryRaceDemo = async () => {
     setPresetIdx(0)
-    const bo = new BoxOffice(5, 2)
-    bo.requestHold("alice", 3) // #1 [0,1,2] expires t=2
-    bo.requestHold("bob", 2) // #2 [3,4] expires t=2
-    bo.requestHold("carol", 3) // waitlisted
-    bo.confirmHold(2) // bob confirms
-    bo.tick()
-    bo.tick() // now=2: alice's hold is past deadline, unswept!
-    officeRef.current = bo
-    setSnap(bo.getSnapshot())
-    setLog([
+    const cmds: BoxOfficeCommand[] = [
+      { op: "reset", numSeats: 5, holdTtl: 2 },
+      { op: "requestHold", user: "alice", partySize: 3 },
+      { op: "requestHold", user: "bob", partySize: 2 },
+      { op: "requestHold", user: "carol", partySize: 3 },
+      { op: "confirmHold", holdId: 2 },
+      { op: "tick" },
+      { op: "tick" },
+    ]
+    for (const c of cmds) {
+      const r = await proposeCmd(c)
+      if (!r.ok) {
+        appendLog([{ at: snap.now, kind: "warn", message: `Demo setup halted: ${r.error}` }])
+        return
+      }
+    }
+    appendLog([
       {
         at: 2,
         kind: "warn",
         message:
-          "Race setup ready! Alice's hold #1 expired at t=2 (unswept) while Carol waits for 3 seats. Click 'Confirm' on hold #1 to watch checkout lose the race & auto-promote Carol!",
+          "Replicated Expiry Race ready (7 Raft commits, triggering §7 snapshot)! Try killing the leader NOW, then click 'Confirm' on hold #1 — the new leader still enforces expiry & promotes Carol!",
       },
     ])
   }
 
-  // One-click demo: cancelling a 3-seat confirmed booking cascades into 2 waitlist promotions!
-  const loadCascadeDemo = () => {
+  const loadCascadeDemo = async () => {
     setPresetIdx(0)
-    const bo = new BoxOffice(5, 2)
-    bo.requestHold("alice", 3) // #1
-    bo.confirmHold(1)
-    bo.requestHold("bob", 2) // #2
-    bo.confirmHold(2)
-    bo.requestHold("carol", 2) // waitlisted #1
-    bo.requestHold("dana", 1) // waitlisted #2
-    officeRef.current = bo
-    setSnap(bo.getSnapshot())
-    setLog([
+    const cmds: BoxOfficeCommand[] = [
+      { op: "reset", numSeats: 5, holdTtl: 2 },
+      { op: "requestHold", user: "alice", partySize: 3 },
+      { op: "confirmHold", holdId: 1 },
+      { op: "requestHold", user: "bob", partySize: 2 },
+      { op: "confirmHold", holdId: 2 },
+      { op: "requestHold", user: "carol", partySize: 2 },
+      { op: "requestHold", user: "dana", partySize: 1 },
+    ]
+    for (const c of cmds) {
+      const r = await proposeCmd(c)
+      if (!r.ok) {
+        appendLog([{ at: snap.now, kind: "warn", message: `Demo setup halted: ${r.error}` }])
+        return
+      }
+    }
+    appendLog([
       {
         at: 0,
         kind: "promote",
         message:
-          "Cascade setup ready! Hall is 5/5 confirmed; Carol (2) and Dana (1) are waitlisted. Cancel Alice's hold #1 to watch BOTH Carol and Dana get promoted in FIFO order!",
+          "Replicated Cascade ready! Hall is 5/5 confirmed across all Raft replicas; Carol (2) and Dana (1) wait. Cancel Alice's hold #1 (even after crashing a node!) to watch BOTH promote in FIFO order.",
       },
     ])
   }
+
+  const toggleCrash = async (id: string) => {
+    const m = nodesRef.current.get(id)
+    if (!m) return
+    if (!m.crashed) {
+      m.crashed = true
+      await m.server.stop()
+      appendLog([
+        {
+          at: snap.now,
+          kind: "warn",
+          message: `CRASHED ${id.toUpperCase()} — surviving majority will auto-elect a leader and keep booking seats!`,
+        },
+      ])
+    } else {
+      const peers = [...nodesRef.current.keys()].filter((p) => p !== id)
+      const p = PRESETS[presetIdx]
+      await spawnReplica(id, peers, p.seats, p.ttl, m.storage)
+      appendLog([
+        {
+          at: snap.now,
+          kind: "ok",
+          message: `RESTARTED ${id.toUpperCase()} from persisted Raft WAL — catching up to committed hall state!`,
+        },
+      ])
+    }
+    refresh()
+  }
+
+  const toggleIsolate = (id: string) => {
+    const net = netRef.current
+    if (!net) return
+    if (net.isIsolated(id)) {
+      net.rejoin(id)
+      appendLog([{ at: snap.now, kind: "ok", message: `HEALED partition for ${id.toUpperCase()}.` }])
+    } else {
+      net.isolate(id)
+      appendLog([
+        {
+          at: snap.now,
+          kind: "warn",
+          message: `ISOLATED ${id.toUpperCase()} — click "Book on ${id.toUpperCase()}" to see a minority leader refuse to oversell seats!`,
+        },
+      ])
+    }
+    refresh()
+  }
+
+  const swapNodeToS4 = async () => {
+    const leader = getActiveLeader()
+    if (!leader) {
+      appendLog([{ at: snap.now, kind: "warn", message: "No leader elected to run §6 reconfiguration." }])
+      return
+    }
+    if (!nodesRef.current.has("s4")) {
+      const p = PRESETS[presetIdx]
+      await spawnReplica("s4", ["s1", "s2", "s3"], p.seats, p.ttl)
+      appendLog([
+        {
+          at: snap.now,
+          kind: "info",
+          message: "Spawned brand-new empty node S4 — initiating Raft §6 Joint Consensus {s1,s2,s3} → {s2,s3,s4}...",
+        },
+      ])
+    }
+    const res = await leader.server.proposeConfigChange(["s2", "s3", "s4"])
+    if (res.ok) {
+      appendLog([
+        {
+          at: snap.now,
+          kind: "promote",
+          message: `§6 Joint Consensus committed on ${leader.id.toUpperCase()}! S4 catches up via InstallSnapshot + AppendEntries and replaces S1 with zero downtime.`,
+        },
+      ])
+    } else {
+      appendLog([{ at: snap.now, kind: "warn", message: `Reconfigure rejected: ${res.reason}` }])
+    }
+    refresh()
+  }
+
+  // Pick which replica's BoxOfficeSnapshot to display in the hall view
+  const leaderView = replicas.find((r) => !r.crashed && r.role === "leader")
+  const activeView =
+    (inspectId !== "auto" ? replicas.find((r) => r.id === inspectId) : undefined) ??
+    leaderView ??
+    replicas.find((r) => !r.crashed) ??
+    replicas[0]
+
+  const snap: BoxOfficeSnapshot = activeView?.snapshot ?? {
+    numSeats: 5,
+    holdTtl: 2,
+    now: 0,
+    seats: [],
+    holds: {},
+    waitlist: [],
+    nextHoldId: 1,
+    freeCount: 5,
+    heldCount: 0,
+    confirmedCount: 0,
+  }
+
+  const liveOnline = replicas.filter((r) => !r.crashed && !r.isolated)
+  const canonicalSnap = liveOnline.length > 0 ? JSON.stringify(liveOnline[0].snapshot) : ""
+  const allConverged = liveOnline.every((r) => JSON.stringify(r.snapshot) === canonicalSnap)
 
   const holdsList: Hold[] = Object.values(snap.holds).sort((a, b) => b.id - a.id)
   const unsweptCount = holdsList.filter((h) => h.status === "active" && snap.now >= h.expiresAt).length
@@ -230,23 +551,15 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand-group">
-          <span className="brand">quintet</span>
+          <span className="brand">quintet × raft</span>
           <span className="subtitle">
-            timed seat holds &amp; FIFO waitlist ·{" "}
+            replicated verified box office · <strong>148 Dafny VCs</strong> (41 Quintet + 107 Raft) ·{" "}
             <a href="https://quint-lang.org" target="_blank" rel="noreferrer">
               Quint
             </a>{" "}
             +{" "}
             <a href="https://github.com/midspiral/LemmaScript" target="_blank" rel="noreferrer">
               LemmaScript
-            </a>{" "}
-            ·{" "}
-            <a href="https://github.com/midspiral/quintet-lemmascript/blob/main/BLOG.md" target="_blank" rel="noreferrer">
-              blog
-            </a>{" "}
-            ·{" "}
-            <a href="https://github.com/midspiral/quintet-lemmascript" target="_blank" rel="noreferrer">
-              source
             </a>
           </span>
         </div>
@@ -256,7 +569,7 @@ export default function App() {
               key={p.id}
               type="button"
               className={presetIdx === i ? "pill active" : "pill"}
-              onClick={() => switchPreset(i)}
+              onClick={() => void switchPreset(i)}
             >
               {p.label}
             </button>
@@ -272,15 +585,117 @@ export default function App() {
         </div>
       </header>
 
+      <section className="card raft-strip">
+        <div className="raft-strip-head">
+          <div>
+            <strong>Replicated Raft Cluster</strong>{" "}
+            <span className="raft-meta">
+              Leader: <strong>{leaderView ? leaderView.id.toUpperCase() : "electing…"}</strong> · RPCs:{" "}
+              <strong>{rpcStats.total}</strong> · §7 Snapshots: <strong>{rpcStats.snapshots}</strong> · Dropped:{" "}
+              <strong>{rpcStats.dropped}</strong> ·{" "}
+              <span className={allConverged ? "badge ok" : "badge err"}>
+                {allConverged ? "✓ Online replicas identical" : "Replicating…"}
+              </span>
+            </span>
+          </div>
+          <div className="raft-strip-actions">
+            <button type="button" className="btn-sm" onClick={() => void swapNodeToS4()}>
+              §6 Swap → &#123;S2,S3,S4&#125;
+            </button>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => {
+                netRef.current?.heal()
+                refresh()
+              }}
+            >
+              Heal Partitions
+            </button>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => void bootCluster(PRESETS[presetIdx].seats, PRESETS[presetIdx].ttl)}
+            >
+              Reset Cluster
+            </button>
+          </div>
+        </div>
+
+        <div className="raft-nodes-grid">
+          {replicas.map((r) => {
+            const isInspected = activeView?.id === r.id
+            return (
+              <div
+                key={r.id}
+                className={`raft-node-tile ${r.crashed ? "crashed" : r.role} ${r.isolated ? "isolated" : ""} ${isInspected ? "inspected" : ""}`}
+              >
+                <div className="raft-node-row">
+                  <button
+                    type="button"
+                    className="raft-node-title"
+                    onClick={() => setInspectId(r.id)}
+                    title="Inspect this replica's hall view"
+                  >
+                    <strong>{r.id.toUpperCase()}</strong>
+                    <span className={`raft-role ${r.crashed ? "crashed" : r.role}`}>
+                      {r.crashed ? "crashed" : r.role}
+                    </span>
+                    {r.isolated && <span className="raft-role isolated">partitioned</span>}
+                    {r.inJoint && <span className="raft-role candidate">joint</span>}
+                  </button>
+                  <span className="raft-nums">
+                    t{r.term} · c#{r.commitIndex} · snap#{r.snapshotIndex}
+                  </span>
+                </div>
+                <div className="raft-node-sub">
+                  <span>
+                    seats: {r.snapshot.freeCount}f / {r.snapshot.heldCount}h / {r.snapshot.confirmedCount}c
+                  </span>
+                  <span>cfg: {r.configText}</span>
+                </div>
+                <div className="raft-node-btns">
+                  <button type="button" className="btn-xs" onClick={() => void toggleCrash(r.id)}>
+                    {r.crashed ? "Restart WAL" : "Kill"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={r.crashed}
+                    onClick={() => toggleIsolate(r.id)}
+                  >
+                    {r.isolated ? "Rejoin" : "Isolate"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={r.crashed}
+                    onClick={() => void onRequest(r.id)}
+                  >
+                    Book on {r.id.toUpperCase()}
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
       <section className="status-strip">
         <div className="metric">
-          <span className="label">Clock</span>
+          <span className="label">
+            Clock (Viewing {activeView ? activeView.id.toUpperCase() : "—"})
+          </span>
           <strong className="clock-val">t = {snap.now}</strong>
           <div className="clock-btns">
-            <button type="button" className="btn-sm" onClick={onTick}>
+            <button type="button" className="btn-sm" onClick={() => void onTick()}>
               Tick +1
             </button>
-            <button type="button" className={unsweptCount > 0 ? "btn-sm warn" : "btn-sm"} onClick={onSweep}>
+            <button
+              type="button"
+              className={unsweptCount > 0 ? "btn-sm warn" : "btn-sm"}
+              onClick={() => void onSweep()}
+            >
               Sweep Expired{unsweptCount > 0 ? ` (${unsweptCount})` : ""}
             </button>
           </div>
@@ -307,10 +722,10 @@ export default function App() {
         </div>
 
         <div className="demo-btns">
-          <button type="button" className="btn-ghost" onClick={loadExpiryRaceDemo}>
+          <button type="button" className="btn-ghost" onClick={() => void loadExpiryRaceDemo()}>
             Demo: Expiry Race
           </button>
-          <button type="button" className="btn-ghost" onClick={loadCascadeDemo}>
+          <button type="button" className="btn-ghost" onClick={() => void loadCascadeDemo()}>
             Demo: Cascading Waitlist
           </button>
         </div>
@@ -392,8 +807,8 @@ export default function App() {
               </div>
             </div>
 
-            <button type="button" className="primary" onClick={onRequest}>
-              Request {partySize} {partySize === 1 ? "seat" : "seats"} as {user}
+            <button type="button" className="primary" onClick={() => void onRequest()}>
+              Propose {partySize} {partySize === 1 ? "seat" : "seats"} as {user} via Raft
             </button>
           </div>
         </section>
@@ -402,7 +817,7 @@ export default function App() {
           <div className="card">
             <h2>Holds &amp; Bookings ({holdsList.length})</h2>
             {holdsList.length === 0 ? (
-              <p className="empty">No holds yet. Request seats on the left.</p>
+              <p className="empty">No holds yet. Propose seats through Raft on the left.</p>
             ) : (
               <ul className="hold-list">
                 {holdsList.map((h) => {
@@ -427,20 +842,20 @@ export default function App() {
                       <div className="hold-actions">
                         {h.status === "active" && (
                           <>
-                            <button type="button" className="btn-xs ok" onClick={() => onConfirm(h.id)}>
+                            <button type="button" className="btn-xs ok" onClick={() => void onConfirm(h.id)}>
                               Confirm
                             </button>
-                            <button type="button" className="btn-xs" onClick={() => onCancel(h.id)}>
+                            <button type="button" className="btn-xs" onClick={() => void onCancel(h.id)}>
                               Cancel
                             </button>
                           </>
                         )}
                         {h.status === "confirmed" && (
                           <>
-                            <button type="button" className="btn-xs" onClick={() => onConfirm(h.id)}>
+                            <button type="button" className="btn-xs" onClick={() => void onConfirm(h.id)}>
                               Retry Confirm
                             </button>
-                            <button type="button" className="btn-xs" onClick={() => onCancel(h.id)}>
+                            <button type="button" className="btn-xs" onClick={() => void onCancel(h.id)}>
                               Cancel
                             </button>
                           </>
@@ -468,7 +883,7 @@ export default function App() {
                       </span>{" "}
                       wants {w.partySize} contiguous {w.partySize === 1 ? "seat" : "seats"}
                     </span>
-                    <button type="button" className="btn-xs" onClick={() => onLeaveWaitlist(w.user)}>
+                    <button type="button" className="btn-xs" onClick={() => void onLeaveWaitlist(w.user)}>
                       Leave
                     </button>
                   </li>
@@ -478,7 +893,7 @@ export default function App() {
           </div>
 
           <div className="card">
-            <h2>Protocol Trace Log</h2>
+            <h2>Replicated Event &amp; Raft Log</h2>
             <ul className="trace-log">
               {log.map((ev, i) => (
                 <li key={i} className={`log-item ${ev.kind}`}>

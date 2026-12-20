@@ -453,3 +453,132 @@ body {
   font-size: 0.82rem;
   margin: 0;
 }
+
+/* ── Replicated Raft Cluster Strip ───────────────────────────────── */
+
+.raft-strip {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+}
+
+.raft-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.raft-meta {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-left: 8px;
+}
+
+.raft-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.raft-nodes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.raft-node-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.raft-node-tile.leader {
+  border-color: var(--warn);
+}
+
+.raft-node-tile.inspected {
+  box-shadow: 0 0 0 2px var(--hl-ring);
+}
+
+.raft-node-tile.crashed {
+  opacity: 0.55;
+  border-style: dashed;
+  border-color: var(--err);
+}
+
+.raft-node-tile.isolated {
+  border-color: var(--err);
+}
+
+.raft-node-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.raft-node-title {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--heading);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.raft-role {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.raft-role.leader {
+  color: var(--warn-text);
+  border-color: var(--warn);
+}
+
+.raft-role.candidate {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.raft-role.crashed,
+.raft-role.isolated {
+  color: var(--err-text);
+  border-color: var(--err);
+  background: var(--err-bg);
+}
+
+.raft-nums {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.raft-node-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.raft-node-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
