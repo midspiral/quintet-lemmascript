@@ -190,7 +190,7 @@ module quintet_protocol {
         idempotentRetries' = idempotentRetries,
       }
     } else if (h.status == Active and now >= h.expiresAt) {
-      val freed = releaseSeats(seats, hid)
+      val freed = expireHold(seats, hid)
       val holdsExp = holds.set(hid, { ...h, status: Expired })
       val res = promoteWaitlist(freed, holdsExp, waitlist, nextHoldId, now)
       all {
@@ -199,7 +199,7 @@ module quintet_protocol {
         waitlist' = res.waitlist,
         nextHoldId' = res.nextHoldId,
         now' = now,
-        contractsOk' = (contractsOk and releaseSeats_ensures(seats, hid, freed) and res.ok),
+        contractsOk' = (contractsOk and expireHold_ensures(seats, hid, freed) and res.ok),
         maxCascadedPromotions' = if (res.promoted > maxCascadedPromotions) res.promoted else maxCascadedPromotions,
         expiredConfirmRaces' = expiredConfirmRaces + 1,
         idempotentRetries' = idempotentRetries,
@@ -268,11 +268,11 @@ module quintet_protocol {
     })
     val swept = expiredIds.fold({ seats: seats, holds: holds, ok: true }, (acc, hid) => {
       val h = acc.holds.get(hid)
-      val freed = releaseSeats(acc.seats, hid)
+      val freed = expireHold(acc.seats, hid)
       {
         seats: freed,
         holds: acc.holds.set(hid, { ...h, status: Expired }),
-        ok: acc.ok and releaseSeats_ensures(acc.seats, hid, freed),
+        ok: acc.ok and expireHold_ensures(acc.seats, hid, freed),
       }
     })
     val res = promoteWaitlist(swept.seats, swept.holds, waitlist, nextHoldId, now)
@@ -476,5 +476,31 @@ module quintet {
       .expect(holds.get(1).status == ConfirmedHold)
       .expect(idempotentRetries == 2)
       .expect(countConfirmed(seats) == 2)
+  }
+
+  run expireHoldNeverCancelsConfirmedTest = {
+    init
+      .then(requestHold("alice", 2))
+      .then(confirmHold(1))
+      .then(tick)
+      .then(tick)
+      .expect(SafetyInv)
+      .expect(expireHold(seats, 1) == seats)
+      .expect(expireHold_ensures(seats, 1, seats))
+      .expect(countConfirmed(expireHold(seats, 1)) == 2)
+  }
+
+  run holdBlockRejectsDuplicateHoldIdTest = {
+    init
+      .then(requestHold("alice", 2))
+      .expect(hasHoldId(seats, 1))
+      .expect(not(holdBlock_requires(seats, 2, 2, 1)))
+      .expect(holdBlock_requires(seats, 2, 2, 2))
+      .then(confirmHold(1))
+      .expect(hasHoldId(seats, 1))
+      .expect(not(holdBlock_requires(seats, 2, 2, 1)))
+      .then(cancelHold(1))
+      .expect(not(hasHoldId(seats, 1)))
+      .expect(holdBlock_requires(seats, 0, 2, 1))
   }
 }

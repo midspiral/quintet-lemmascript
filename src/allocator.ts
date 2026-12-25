@@ -11,9 +11,10 @@
 //
 //   1. Contiguous block search (`findContiguous`):
 //      soundness, completeness, and leftmost optimality.
-//   2. Seat transitions (`holdBlock`, `confirmSeats`, `releaseSeats`):
-//      frame / disjointness (no other booking is ever touched), zero leaked
-//      seats on release, exact seat conservation (`free + held + confirmed == N`),
+//   2. Seat transitions (`holdBlock`, `confirmSeats`, `expireHold`, `releaseSeats`):
+//      frame / disjointness (no other booking is ever touched, unique hold IDs),
+//      safe expiry (never cancels confirmed seats), zero leaked seats on expiry
+//      or release, exact seat conservation (`free + held + confirmed == N`),
 //      and exact seat-count deltas.
 //   3. Waitlist matcher (`pickNextWaitlisted`):
 //      soundness, FIFO fairness (no earlier eligible party is ever skipped),
@@ -79,6 +80,17 @@ export function countOwnedBy(seats: Seat[], holdId: number): number {
   const s = seats[0]
   const here = (s.tag === "held" || s.tag === "confirmed") && s.holdId === holdId ? 1 : 0
   return here + countOwnedBy(seats.slice(1), holdId)
+}
+
+export function hasHoldId(seats: Seat[], holdId: number): boolean {
+  //@ verify
+  //@ contract True exactly when at least one seat in seats is currently held or confirmed under holdId.
+  //@ decreases seats.length
+  //@ ensures \result === exists(i, 0 <= i && i < seats.length && (seats[i].tag === "held" || seats[i].tag === "confirmed") && seats[i].holdId === holdId)
+  if (seats.length === 0) return false
+  const s = seats[0]
+  if ((s.tag === "held" || s.tag === "confirmed") && s.holdId === holdId) return true
+  return hasHoldId(seats.slice(1), holdId)
 }
 
 // Exact seat conservation for any venue of any size: every seat is in
@@ -157,13 +169,15 @@ export function makeFreeSeats(n: number): Seat[] {
 }
 
 // Marks seats [start, start + k) as held by holdId.
-// Requires those seats to be free, leaves every other seat untouched, and
-// shifts exactly k seats from Free to Held.
+// Requires those seats to be free and holdId not already in use on any seat;
+// leaves every other seat untouched, shifts exactly k seats from Free to Held,
+// and ensures holdId owns exclusively those k seats.
 export function holdBlock(seats: Seat[], start: number, k: number, holdId: number): Seat[] {
   //@ verify
-  //@ contract Disjoint seat hold: marks a contiguous run of k free seats as held by holdId without touching any other seat, shifting exactly k seats from free to held while leaving confirmed seats unchanged.
+  //@ contract Disjoint seat hold with unique holdId: given an in-bounds range of k free seats and a holdId not already held or confirmed on any seat, marks that range as held by holdId without touching any other seat, shifts exactly k seats from free to held while leaving confirmed seats unchanged, and leaves holdId holding and owning exactly those k seats.
   //@ requires 0 <= start && 0 <= k && start + k <= seats.length
   //@ requires forall(j, start <= j && j < start + k ==> seats[j].tag === "free")
+  //@ requires !hasHoldId(seats, holdId)
   //@ decreases seats.length
   //@ ensures \result.length === seats.length
   //@ ensures forall(i, start <= i && i < start + k ==> \result[i].tag === "held" && \result[i].holdId === holdId)
@@ -171,6 +185,8 @@ export function holdBlock(seats: Seat[], start: number, k: number, holdId: numbe
   //@ ensures countFree(\result) === countFree(seats) - k
   //@ ensures countHeld(\result) === countHeld(seats) + k
   //@ ensures countConfirmed(\result) === countConfirmed(seats)
+  //@ ensures countHeldBy(\result, holdId) === k
+  //@ ensures countOwnedBy(\result, holdId) === k
   if (seats.length === 0) return []
   if (start === 0) {
     if (k === 0) return seats
@@ -198,8 +214,32 @@ export function confirmSeats(seats: Seat[], holdId: number): Seat[] {
   return [s, ...rest]
 }
 
-// Releases every seat held or confirmed by holdId back to Free; leaves all other
-// bookings untouched and guarantees zero leaked seats for holdId.
+// Expires an active hold by freeing only seats currently held by holdId;
+// never cancels confirmed seats (even with the same holdId), leaves all other
+// bookings untouched, and guarantees zero leaked held seats for holdId.
+export function expireHold(seats: Seat[], holdId: number): Seat[] {
+  //@ verify
+  //@ contract Safe hold expiry: frees every seat held by holdId while leaving all confirmed seats (including any confirmed under holdId) and all other bookings untouched, shifting holdId's held count from held to free while keeping confirmed seats unchanged and leaving zero seats held by holdId.
+  //@ decreases seats.length
+  //@ ensures \result.length === seats.length
+  //@ ensures forall(i, 0 <= i && i < seats.length ==> (seats[i].tag === "held" && seats[i].holdId === holdId ? \result[i].tag === "free" : \result[i] === seats[i]))
+  //@ ensures forall(i, 0 <= i && i < seats.length ==> seats[i].tag === "confirmed" ==> \result[i] === seats[i])
+  //@ ensures countFree(\result) === countFree(seats) + countHeldBy(seats, holdId)
+  //@ ensures countHeld(\result) === countHeld(seats) - countHeldBy(seats, holdId)
+  //@ ensures countConfirmed(\result) === countConfirmed(seats)
+  //@ ensures countHeldBy(\result, holdId) === 0
+  if (seats.length === 0) return []
+  const s = seats[0]
+  const rest = expireHold(seats.slice(1), holdId)
+  if (s.tag === "held" && s.holdId === holdId) {
+    return [{ tag: "free" }, ...rest]
+  }
+  return [s, ...rest]
+}
+
+// Explicitly cancels/releases every seat held or confirmed by holdId back to Free;
+// leaves all other bookings untouched and guarantees zero leaked seats for holdId.
+// For hold expiry, use `expireHold` so confirmed bookings can never be cancelled.
 export function releaseSeats(seats: Seat[], holdId: number): Seat[] {
   //@ verify
   //@ contract Leak-free release: leaves all other bookings untouched, leaves zero seats held or confirmed by holdId, and returns exactly that booking's owned seat count to the free count.

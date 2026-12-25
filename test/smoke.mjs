@@ -24,7 +24,21 @@ registerHooks({
   },
 })
 
-const { findContiguous, pickNextWaitlisted } = await import("../src/allocator.ts")
+const {
+  makeFreeSeats,
+  findContiguous,
+  hasHoldId,
+  holdBlock,
+  confirmSeats,
+  expireHold,
+  releaseSeats,
+  countFree,
+  countHeld,
+  countConfirmed,
+  countHeldBy,
+  countOwnedBy,
+  pickNextWaitlisted,
+} = await import("../src/allocator.ts")
 const { BoxOffice } = await import("../src/boxOffice.ts")
 
 const eq = (a, b, msg) => {
@@ -68,5 +82,68 @@ const can = hall.cancelHold(blocks[4]) // frees seats [20..24]
 eq(can.promoted.map((h) => h.user), ["party-3", "party-2"], "cascading FIFO promotion on 50-seat hall skips ineligible party-6, promotes party-3 and party-2")
 eq(findContiguous(hall.getSnapshot().seats, 1), -1, "no free seat left")
 eq(pickNextWaitlisted(hall.getSnapshot().seats, hall.getSnapshot().waitlist), -1, "no waitlisted party fits")
+
+// 3. Regression: expireHold frees only held seats and never cancels confirmed bookings
+{
+  let seats = makeFreeSeats(5)
+  seats = holdBlock(seats, 0, 3, 1)
+  const confirmed1 = confirmSeats(seats, 1)
+  const mixed = holdBlock(confirmed1, 3, 2, 2)
+
+  // Stale expiry targeting confirmed booking #1 is a complete no-op
+  const afterStaleExpire = expireHold(mixed, 1)
+  eq(afterStaleExpire, mixed, "expireHold never cancels confirmed booking #1")
+  eq(countConfirmed(afterStaleExpire), 3, "confirmed count unchanged after stale expireHold")
+  eq(countHeld(afterStaleExpire), 2, "other held booking untouched after stale expireHold")
+
+  // Stale expiry immediately after confirmSeats is a no-op
+  eq(expireHold(confirmSeats(seats, 1), 1), confirmed1, "expireHold(confirmSeats(s, id), id) == confirmSeats(s, id)")
+
+  // Expiring active hold #2 frees only #2 while keeping confirmed #1 intact
+  const afterExpire2 = expireHold(mixed, 2)
+  eq(countFree(afterExpire2), 2, "expireHold frees held seats of hold #2")
+  eq(countHeld(afterExpire2), 0, "no held seats remain after expiring hold #2")
+  eq(countConfirmed(afterExpire2), 3, "confirmed booking #1 remains intact when hold #2 expires")
+  eq(countHeldBy(afterExpire2, 2), 0, "zero leaked held seats for expired hold #2")
+
+  // Explicit cancellation via releaseSeats still frees confirmed booking #1
+  const afterCancel1 = releaseSeats(afterExpire2, 1)
+  eq(countFree(afterCancel1), 5, "releaseSeats frees confirmed booking on explicit cancel")
+  eq(countConfirmed(afterCancel1), 0, "confirmed count drops to 0 after explicit releaseSeats")
+
+  // BoxOffice expiry sweep & late confirm never affect already-confirmed bookings
+  const raceBo = new BoxOffice(5, 2)
+  const r1 = raceBo.requestHold("alice", 3)
+  const r2 = raceBo.requestHold("bob", 2)
+  eq(raceBo.confirmHold(r1.hold.id).kind, "confirmed", "alice confirms hold #1")
+  raceBo.tick()
+  raceBo.tick()
+  const swept = raceBo.sweepExpired()
+  eq(swept.expiredIds, [r2.hold.id], "sweepExpired expires only unconfirmed hold #2")
+  eq(raceBo.getSnapshot().confirmedCount, 3, "alice's confirmed seats preserved across sweepExpired")
+  eq(raceBo.getSnapshot().freeCount, 2, "bob's expired seats freed across sweepExpired")
+}
+
+// 4. Regression: hasHoldId tracks active (held/confirmed) holdIds for unique-holdId enforcement
+{
+  const empty = makeFreeSeats(5)
+  eq(hasHoldId(empty, 1), false, "hasHoldId is false on fresh venue")
+
+  const held1 = holdBlock(empty, 0, 2, 1)
+  eq(hasHoldId(held1, 1), true, "hasHoldId is true while hold #1 is active")
+  eq(hasHoldId(held1, 2), false, "hasHoldId is false for unused hold #2")
+  eq(countHeldBy(held1, 1), 2, "holdBlock gives unique holdId exact held count k")
+  eq(countOwnedBy(held1, 1), 2, "holdBlock gives unique holdId exact owned count k")
+
+  const confirmed1 = confirmSeats(held1, 1)
+  eq(hasHoldId(confirmed1, 1), true, "hasHoldId stays true when hold #1 is confirmed")
+  eq(hasHoldId(expireHold(confirmed1, 1), 1), true, "hasHoldId stays true after expireHold on confirmed booking")
+
+  const freedHeld = expireHold(held1, 1)
+  eq(hasHoldId(freedHeld, 1), false, "hasHoldId becomes false after expiring active hold #1")
+
+  const freedConfirmed = releaseSeats(confirmed1, 1)
+  eq(hasHoldId(freedConfirmed, 1), false, "hasHoldId becomes false after releasing confirmed booking #1")
+}
 
 console.log("done")

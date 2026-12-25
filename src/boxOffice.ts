@@ -9,8 +9,10 @@
 import {
   makeFreeSeats,
   findContiguous,
+  hasHoldId,
   holdBlock,
   confirmSeats,
+  expireHold,
   releaseSeats,
   pickNextWaitlisted,
   countFree,
@@ -111,6 +113,9 @@ export class BoxOffice {
       const start = findContiguous(this.seats, entry.partySize) // VERIFIED sound + leftmost
       if (start < 0) break
       const hid = this.nextHoldId++
+      if (hasHoldId(this.seats, hid)) {
+        throw new Error(`Duplicate active holdId: ${hid}`)
+      }
       const hold: Hold = {
         id: hid,
         user: entry.user,
@@ -135,6 +140,9 @@ export class BoxOffice {
     const start = findContiguous(this.seats, partySize) // VERIFIED
     if (start >= 0) {
       const hid = this.nextHoldId++
+      if (hasHoldId(this.seats, hid)) {
+        throw new Error(`Duplicate active holdId: ${hid}`)
+      }
       const hold: Hold = {
         id: hid,
         user,
@@ -168,7 +176,7 @@ export class BoxOffice {
     if (this.now >= h.expiresAt) {
       const expired: Hold = { ...h, status: "expired" }
       this.holds.set(holdId, expired)
-      this.seats = releaseSeats(this.seats, holdId) // VERIFIED zero leaks
+      this.seats = expireHold(this.seats, holdId) // VERIFIED zero leaks, never cancels confirmed
       const promoted = this.promoteWaitlist()
       return { kind: "expiredOnConfirm", hold: { ...expired }, promoted }
     }
@@ -208,7 +216,7 @@ export class BoxOffice {
     for (const id of expiredIds) {
       const h = this.holds.get(id)!
       this.holds.set(id, { ...h, status: "expired" })
-      this.seats = releaseSeats(this.seats, id) // VERIFIED zero leaks
+      this.seats = expireHold(this.seats, id) // VERIFIED zero leaks, never cancels confirmed
     }
     const promoted = this.promoteWaitlist()
     return { expiredIds, promoted }

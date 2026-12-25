@@ -83,6 +83,32 @@ lemma countOwnedBy_ensures(seats: seq<Seat>, holdId: int)
 {
 }
 
+function hasHoldId(seats: seq<Seat>, holdId: int): bool
+  decreases |seats|
+{
+  if (|seats| == 0) then
+    false
+  else
+    var s := seats[0];
+    (((s.held? || s.confirmed?) && (s.holdId == holdId)) || hasHoldId(seats[1..], holdId))
+}
+
+lemma hasHoldId_ensures(seats: seq<Seat>, holdId: int)
+  ensures (hasHoldId(seats, holdId) == exists i: int :: ((((0 <= i) && (i < |seats|)) && (seats[i].held? || seats[i].confirmed?)) && (seats[i].holdId == holdId)))
+{
+}
+
+lemma NotHasHoldIdCountsZero(seats: seq<Seat>, holdId: int)
+  requires !hasHoldId(seats, holdId)
+  ensures countHeldBy(seats, holdId) == 0
+  ensures countOwnedBy(seats, holdId) == 0
+  decreases |seats|
+{
+  if |seats| > 0 {
+    NotHasHoldIdCountsZero(seats[1..], holdId);
+  }
+}
+
 function seatConservation(seats: seq<Seat>): bool
   decreases |seats|
 {
@@ -204,6 +230,7 @@ function holdBlock(seats: seq<Seat>, start: int, k: int, holdId: int): seq<Seat>
   requires (0 <= k)
   requires ((start + k) <= |seats|)
   requires forall j: int :: ((start <= j) ==> (j < (start + k)) ==> seats[j].free?)
+  requires !(hasHoldId(seats, holdId))
   decreases |seats|
 {
   if (|seats| == 0) then
@@ -223,13 +250,41 @@ lemma holdBlock_ensures(seats: seq<Seat>, start: int, k: int, holdId: int)
   requires (0 <= k)
   requires ((start + k) <= |seats|)
   requires forall j: int :: ((start <= j) ==> (j < (start + k)) ==> seats[j].free?)
+  requires !(hasHoldId(seats, holdId))
   ensures (|holdBlock(seats, start, k, holdId)| == |seats|)
   ensures forall i: int :: ((start <= i) ==> (i < (start + k)) ==> (holdBlock(seats, start, k, holdId)[i].held? && (holdBlock(seats, start, k, holdId)[i].holdId == holdId)))
   ensures forall i: int :: ((((0 <= i) && (i < start)) || (((start + k) <= i) && (i < |seats|))) ==> (holdBlock(seats, start, k, holdId)[i] == seats[i]))
   ensures (countFree(holdBlock(seats, start, k, holdId)) == (countFree(seats) - k))
   ensures (countHeld(holdBlock(seats, start, k, holdId)) == (countHeld(seats) + k))
   ensures (countConfirmed(holdBlock(seats, start, k, holdId)) == countConfirmed(seats))
+  ensures (countHeldBy(holdBlock(seats, start, k, holdId), holdId) == k)
+  ensures (countOwnedBy(holdBlock(seats, start, k, holdId), holdId) == k)
+  decreases |seats|
 {
+  if |seats| > 0 {
+    if start == 0 {
+      if k == 0 {
+        NotHasHoldIdCountsZero(seats, holdId);
+      } else {
+        holdBlock_ensures(seats[1..], 0, k - 1, holdId);
+      }
+    } else {
+      holdBlock_ensures(seats[1..], start - 1, k, holdId);
+    }
+  }
+}
+
+lemma HoldBlockDisjointFromExisting(seats: seq<Seat>, start: int, k: int, holdId: int)
+  requires 0 <= start && 0 <= k && start + k <= |seats|
+  requires forall j: int :: start <= j < start + k ==> seats[j].free?
+  requires !hasHoldId(seats, holdId)
+  ensures |holdBlock(seats, start, k, holdId)| == |seats|
+  ensures var next := holdBlock(seats, start, k, holdId);
+          forall i: int :: (0 <= i < start || start + k <= i < |seats|) ==>
+            !((next[i].held? || next[i].confirmed?) && next[i].holdId == holdId)
+{
+  hasHoldId_ensures(seats, holdId);
+  holdBlock_ensures(seats, start, k, holdId);
 }
 
 function confirmSeats(seats: seq<Seat>, holdId: int): seq<Seat>
@@ -253,6 +308,42 @@ lemma confirmSeats_ensures(seats: seq<Seat>, holdId: int)
   ensures (countHeld(confirmSeats(seats, holdId)) == (countHeld(seats) - countHeldBy(seats, holdId)))
   ensures (countConfirmed(confirmSeats(seats, holdId)) == (countConfirmed(seats) + countHeldBy(seats, holdId)))
 {
+}
+
+function expireHold(seats: seq<Seat>, holdId: int): seq<Seat>
+  decreases |seats|
+{
+  if (|seats| == 0) then
+    []
+  else
+    var s := seats[0];
+    var rest := expireHold(seats[1..], holdId);
+    if (s.held? && (s.holdId == holdId)) then
+      ([Seat.free] + rest)
+    else
+      ([s] + rest)
+}
+
+lemma expireHold_ensures(seats: seq<Seat>, holdId: int)
+  ensures (|expireHold(seats, holdId)| == |seats|)
+  ensures forall i: int :: ((0 <= i) ==> (i < |seats|) ==> (if (seats[i].held? && (seats[i].holdId == holdId)) then expireHold(seats, holdId)[i].free? else (expireHold(seats, holdId)[i] == seats[i])))
+  ensures forall i: int :: ((0 <= i) ==> (i < |seats|) ==> seats[i].confirmed? ==> (expireHold(seats, holdId)[i] == seats[i]))
+  ensures (countFree(expireHold(seats, holdId)) == (countFree(seats) + countHeldBy(seats, holdId)))
+  ensures (countHeld(expireHold(seats, holdId)) == (countHeld(seats) - countHeldBy(seats, holdId)))
+  ensures (countConfirmed(expireHold(seats, holdId)) == countConfirmed(seats))
+  ensures (countHeldBy(expireHold(seats, holdId), holdId) == 0)
+{
+}
+
+lemma ExpireNeverCancelsConfirmed(seats: seq<Seat>, holdId: int)
+  ensures |expireHold(seats, holdId)| == |seats|
+  ensures forall i: int :: 0 <= i < |seats| && seats[i].confirmed? ==> expireHold(seats, holdId)[i] == seats[i]
+  ensures countConfirmed(expireHold(seats, holdId)) == countConfirmed(seats)
+  ensures expireHold(confirmSeats(seats, holdId), holdId) == confirmSeats(seats, holdId)
+{
+  expireHold_ensures(seats, holdId);
+  confirmSeats_ensures(seats, holdId);
+  expireHold_ensures(confirmSeats(seats, holdId), holdId);
 }
 
 function releaseSeats(seats: seq<Seat>, holdId: int): seq<Seat>

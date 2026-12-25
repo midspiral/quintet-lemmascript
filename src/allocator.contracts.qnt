@@ -80,6 +80,16 @@ module allocator_contracts {
   pure def countOwnedBy_valid(seats: List[Seat], holdId: int): Set[int] =
     0.to(seats.length()).filter(_r => countOwnedBy_ensures(seats, holdId, _r))
 
+  pure def hasHoldId(seats: List[Seat], holdId: int): bool =
+    seats.indices().exists(i => ((Seat_is_held(seats[i]) or Seat_is_confirmed(seats[i]))) and ((Seat_holdId(seats[i]) == holdId)))
+
+  pure def hasHoldId_ensures(seats: List[Seat], holdId: int, res: bool): bool =
+    ((res == seats.indices().exists(i => ((Seat_is_held(seats[i]) or Seat_is_confirmed(seats[i]))) and ((Seat_holdId(seats[i]) == holdId)))))
+
+  // Nondeterministic oracle: ALL return values permitted by hasHoldId's LemmaScript contract
+  pure def hasHoldId_valid(seats: List[Seat], holdId: int): Set[bool] =
+    Set(true, false).filter(_r => hasHoldId_ensures(seats, holdId, _r))
+
   pure def seatConservation_ensures(seats: List[Seat], res: bool): bool =
     ((((countFree(seats) + countHeld(seats)) + countConfirmed(seats)) == seats.length()))
 
@@ -156,7 +166,7 @@ module allocator_contracts {
     ((countConfirmed(res) == 0))
 
   pure def holdBlock_requires(seats: List[Seat], start: int, k: int, holdId: int): bool =
-    ((0 <= start)) and ((0 <= k)) and (((start + k) <= seats.length())) and (start.to(((start + k) - 1)).forall(j => Seat_is_free(seats[j])))
+    ((0 <= start)) and ((0 <= k)) and (((start + k) <= seats.length())) and (start.to(((start + k) - 1)).forall(j => Seat_is_free(seats[j]))) and (not(hasHoldId(seats, holdId)))
 
   pure def holdBlock(seats: List[Seat], start: int, k: int, holdId: int): List[Seat] =
     range(0, seats.length()).foldl([], (_acc, _i) => if (start <= _i and _i < start + k) _acc.append(Held({ holdId: holdId })) else _acc.append(seats[_i]))
@@ -167,7 +177,9 @@ module allocator_contracts {
     (0.to((start - 1)).union((start + k).to((seats.length() - 1))).forall(i => (res[i] == seats[i]))) and
     ((countFree(res) == (countFree(seats) - k))) and
     ((countHeld(res) == (countHeld(seats) + k))) and
-    ((countConfirmed(res) == countConfirmed(seats)))
+    ((countConfirmed(res) == countConfirmed(seats))) and
+    ((countHeldBy(res, holdId) == k)) and
+    ((countOwnedBy(res, holdId) == k))
 
   pure def confirmSeats(seats: List[Seat], holdId: int): List[Seat] =
     seats.foldl([], (_acc, s) => _acc.append((if ((Seat_is_held(s) and (Seat_holdId(s) == holdId))) Confirmed({ holdId: holdId }) else s)))
@@ -178,6 +190,18 @@ module allocator_contracts {
     ((countFree(res) == countFree(seats))) and
     ((countHeld(res) == (countHeld(seats) - countHeldBy(seats, holdId)))) and
     ((countConfirmed(res) == (countConfirmed(seats) + countHeldBy(seats, holdId))))
+
+  pure def expireHold(seats: List[Seat], holdId: int): List[Seat] =
+    seats.foldl([], (_acc, s) => _acc.append((if ((Seat_is_held(s) and (Seat_holdId(s) == holdId))) Free else s)))
+
+  pure def expireHold_ensures(seats: List[Seat], holdId: int, res: List[Seat]): bool =
+    ((res.length() == seats.length())) and
+    (seats.indices().forall(i => (if ((Seat_is_held(seats[i]) and (Seat_holdId(seats[i]) == holdId))) Seat_is_free(res[i]) else (res[i] == seats[i])))) and
+    (seats.indices().forall(i => (Seat_is_confirmed(seats[i]) implies (res[i] == seats[i])))) and
+    ((countFree(res) == (countFree(seats) + countHeldBy(seats, holdId)))) and
+    ((countHeld(res) == (countHeld(seats) - countHeldBy(seats, holdId)))) and
+    ((countConfirmed(res) == countConfirmed(seats))) and
+    ((countHeldBy(res, holdId) == 0))
 
   pure def releaseSeats(seats: List[Seat], holdId: int): List[Seat] =
     seats.foldl([], (_acc, s) => _acc.append((if (((Seat_is_held(s) or Seat_is_confirmed(s)) and (Seat_holdId(s) == holdId))) Free else s)))
