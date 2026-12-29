@@ -3,13 +3,16 @@
 // `src/allocator.contracts.qnt` is auto-generated from `src/allocator.ts` via
 // `lsc check --backend=quint src/allocator.ts` (LemmaScript-quint).
 //
-// Three modules, ZERO duplication:
+// Three modules share one protocol. The placement parameter controls direct
+// requests. Waitlist promotion uses a fixed leftmost policy in both instances
+// and checks its admissibility against `findContiguous_valid` and
+// `pickNextWaitlisted_valid` on every queried waitlist entry.
 //   1. `quintet_protocol` — the protocol written ONCE, parameterized by
 //      `const chooseStart: (List[Seat], int) => Set[int]` and importing all
 //      types, helpers, and contracts directly from `allocator_contracts`.
 //   2. `quintet_abstract` (Level 0, ~10 lines) — instantiates `chooseStart`
-//      with ANY valid free block (sound + complete, NO tie-breaker), proving
-//      the protocol works for every sound-and-complete allocator.
+//      with any valid free block (sound + complete, no tie-breaker), checking
+//      all such placements for direct requests.
 //   3. `quintet` (Level 1, ~10 lines) — instantiates `chooseStart` directly
 //      with LemmaScript's auto-generated `findContiguous_valid` oracle
 //      (sound + leftmost + complete), enabling strict-equality `quint-connect`
@@ -56,8 +59,18 @@ module quintet_protocol {
   pure def userInWaitlist(wl: List[WaitEntry], u: str): bool =
     wl.indices().exists(i => wl[i].user == u)
 
-  // Cascading FIFO waitlist promotion using generated `pickNextWaitlisted`,
-  // `findContiguous`, `holdBlock`, and checking `holdBlock_requires`/`_ensures`.
+  // The waitlist model fixes a leftmost placement policy; requestHold still
+  // explores `chooseStart`. Each step checks admissibility against the
+  // generated `findContiguous_valid` and `pickNextWaitlisted_valid` oracles.
+  pure def findContiguous(seats: List[Seat], k: int): int =
+    if (k <= 0) -1
+    else range(0, seats.length()).foldl(-1, (first, i) =>
+      if (first < 0 and isFreeBlock(seats, i, k)) i else first)
+
+  pure def pickNextWaitlisted(seats: List[Seat], wl: List[WaitEntry]): int =
+    range(0, wl.length()).foldl(-1, (first, i) =>
+      if (first < 0 and findContiguous(seats, wl[i].partySize) >= 0) i else first)
+
   pure def promoteWaitlist(
     initSeats: List[Seat],
     initHolds: int -> Hold,
@@ -68,8 +81,12 @@ module quintet_protocol {
     range(0, NUM_SEATS).foldl(
       { seats: initSeats, holds: initHolds, waitlist: initWl, nextHoldId: initNextId, promoted: 0, ok: true },
       (acc, _iter) => {
+        val findOk = acc.waitlist.indices().forall(j =>
+          findContiguous(acc.seats, acc.waitlist[j].partySize).in(
+            findContiguous_valid(acc.seats, acc.waitlist[j].partySize)))
         val idx = pickNextWaitlisted(acc.seats, acc.waitlist)
-        if (idx == -1) acc
+        val pickOk = idx.in(pickNextWaitlisted_valid(findContiguous, acc.seats, acc.waitlist))
+        if (idx == -1) { ...acc, ok: acc.ok and findOk and pickOk }
         else {
           val entry = acc.waitlist[idx]
           val start = findContiguous(acc.seats, entry.partySize)
@@ -92,7 +109,7 @@ module quintet_protocol {
             waitlist: removeAt(acc.waitlist, idx),
             nextHoldId: hid + 1,
             promoted: acc.promoted + 1,
-            ok: acc.ok and reqOk and ensOk,
+            ok: acc.ok and findOk and pickOk and reqOk and ensOk,
           }
         }
       }

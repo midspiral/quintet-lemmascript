@@ -123,10 +123,6 @@ module allocator_contracts {
   pure def findContiguousFrom_valid(seats: List[Seat], k: int, start: int): Set[int] =
     Set((-1)).union(start.to((seats.length() - k))).filter(_r => findContiguousFrom_ensures(seats, k, start, _r))
 
-  // Contract-backed selector (unique when findContiguousFrom's contract is uniquely determining)
-  pure def findContiguousFrom(seats: List[Seat], k: int, start: int): int =
-    findContiguousFrom_valid(seats, k, start).fold(-1, (_acc, _r) => _r)
-
   pure def findContiguous_ensures(seats: List[Seat], k: int, res: int): bool =
     (((k <= 0) implies (res == (-1)))) and
     (((res == (-1)) or ((0 <= res) and ((res + k) <= seats.length())))) and
@@ -137,10 +133,6 @@ module allocator_contracts {
   // Nondeterministic oracle: ALL return values permitted by findContiguous's LemmaScript contract
   pure def findContiguous_valid(seats: List[Seat], k: int): Set[int] =
     Set((-1)).union(0.to((seats.length() - k))).filter(_r => findContiguous_ensures(seats, k, _r))
-
-  // Contract-backed selector (unique when findContiguous's contract is uniquely determining)
-  pure def findContiguous(seats: List[Seat], k: int): int =
-    findContiguous_valid(seats, k).fold(-1, (_acc, _r) => _r)
 
   pure def makeFreeSeats_requires(n: int): bool =
     ((n >= 0))
@@ -192,32 +184,24 @@ module allocator_contracts {
   pure def pickNextWaitlistedFrom_requires(seats: List[Seat], waitlist: List[WaitEntry], idx: int): bool =
     ((0 <= idx)) and ((idx <= waitlist.length()))
 
-  pure def pickNextWaitlistedFrom_ensures(seats: List[Seat], waitlist: List[WaitEntry], idx: int, res: int): bool =
+  pure def pickNextWaitlistedFrom_ensures(model_findContiguous: (List[Seat], int) => int, seats: List[Seat], waitlist: List[WaitEntry], idx: int, res: int): bool =
     (((res == (-1)) or ((idx <= res) and (res < waitlist.length())))) and
-    (((res >= 0) implies (findContiguous(seats, waitlist[res].partySize) >= 0))) and
-    (((res >= 0) implies idx.to((res - 1)).forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1))))) and
-    (((res == (-1)) implies idx.to((waitlist.length() - 1)).forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1)))))
+    (((res >= 0) implies ((0 <= res) and (res < waitlist.length()))) and (((res >= 0) implies (model_findContiguous(seats, waitlist[res].partySize) >= 0)))) and
+    (((res >= 0) implies idx.to((res - 1)).forall(j => ((0 <= j) and (j < waitlist.length())))) and (((res >= 0) implies idx.to((res - 1)).forall(j => (model_findContiguous(seats, waitlist[j].partySize) == (-1)))))) and
+    (((res == (-1)) implies idx.to((waitlist.length() - 1)).forall(j => ((0 <= j) and (j < waitlist.length())))) and (((res == (-1)) implies idx.to((waitlist.length() - 1)).forall(j => (model_findContiguous(seats, waitlist[j].partySize) == (-1))))))
 
   // Nondeterministic oracle: ALL return values permitted by pickNextWaitlistedFrom's LemmaScript contract
-  pure def pickNextWaitlistedFrom_valid(seats: List[Seat], waitlist: List[WaitEntry], idx: int): Set[int] =
-    Set((-1)).union(idx.to((waitlist.length() - 1))).filter(_r => pickNextWaitlistedFrom_ensures(seats, waitlist, idx, _r))
+  pure def pickNextWaitlistedFrom_valid(model_findContiguous: (List[Seat], int) => int, seats: List[Seat], waitlist: List[WaitEntry], idx: int): Set[int] =
+    Set((-1)).union(idx.to((waitlist.length() - 1))).filter(_r => pickNextWaitlistedFrom_ensures(model_findContiguous, seats, waitlist, idx, _r))
 
-  // Contract-backed selector (unique when pickNextWaitlistedFrom's contract is uniquely determining)
-  pure def pickNextWaitlistedFrom(seats: List[Seat], waitlist: List[WaitEntry], idx: int): int =
-    pickNextWaitlistedFrom_valid(seats, waitlist, idx).fold(-1, (_acc, _r) => _r)
-
-  pure def pickNextWaitlisted_ensures(seats: List[Seat], waitlist: List[WaitEntry], res: int): bool =
+  pure def pickNextWaitlisted_ensures(model_findContiguous: (List[Seat], int) => int, seats: List[Seat], waitlist: List[WaitEntry], res: int): bool =
     (((res == (-1)) or ((0 <= res) and (res < waitlist.length())))) and
-    (((res >= 0) implies (findContiguous(seats, waitlist[res].partySize) >= 0))) and
-    (((res >= 0) implies 0.to((res - 1)).forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1))))) and
-    (((res == (-1)) implies waitlist.indices().forall(j => (findContiguous(seats, waitlist[j].partySize) == (-1)))))
+    (((res >= 0) implies ((0 <= res) and (res < waitlist.length()))) and (((res >= 0) implies (model_findContiguous(seats, waitlist[res].partySize) >= 0)))) and
+    (((res >= 0) implies 0.to((res - 1)).forall(j => ((0 <= j) and (j < waitlist.length())))) and (((res >= 0) implies 0.to((res - 1)).forall(j => (model_findContiguous(seats, waitlist[j].partySize) == (-1)))))) and
+    (((res == (-1)) implies waitlist.indices().forall(j => ((0 <= j) and (j < waitlist.length())))) and (((res == (-1)) implies waitlist.indices().forall(j => (model_findContiguous(seats, waitlist[j].partySize) == (-1))))))
 
   // Nondeterministic oracle: ALL return values permitted by pickNextWaitlisted's LemmaScript contract
-  pure def pickNextWaitlisted_valid(seats: List[Seat], waitlist: List[WaitEntry]): Set[int] =
-    Set((-1)).union(waitlist.indices()).filter(_r => pickNextWaitlisted_ensures(seats, waitlist, _r))
-
-  // Contract-backed selector (unique when pickNextWaitlisted's contract is uniquely determining)
-  pure def pickNextWaitlisted(seats: List[Seat], waitlist: List[WaitEntry]): int =
-    pickNextWaitlisted_valid(seats, waitlist).fold(-1, (_acc, _r) => _r)
+  pure def pickNextWaitlisted_valid(model_findContiguous: (List[Seat], int) => int, seats: List[Seat], waitlist: List[WaitEntry]): Set[int] =
+    Set((-1)).union(waitlist.indices()).filter(_r => pickNextWaitlisted_ensures(model_findContiguous, seats, waitlist, _r))
 
 }
